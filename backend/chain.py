@@ -1,12 +1,12 @@
 import os
+
 from dotenv import load_dotenv
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_chroma import Chroma
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_core.prompts import PromptTemplate
-from langchain_core.runnables import RunnablePassthrough
-from langchain_core.output_parsers import StrOutputParser
 from hybrid_retriever import get_hybrid_retriever
+from langchain_chroma import Chroma
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import PromptTemplate
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_huggingface import HuggingFaceEmbeddings
 from reranker import RerankingRetriever
 
 load_dotenv()
@@ -67,7 +67,7 @@ def get_chain(session_id: str, restrict_to_pdf: bool = True):
     retriever = RerankingRetriever(underlying_retriever=underlying_retriever, top_k=6)
 
     llm = ChatGoogleGenerativeAI(
-        model="gemini-2.5-flash",
+        model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
         api_key=os.getenv("GEMINI_API_KEY"),
         temperature=0.2
     )

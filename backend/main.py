@@ -85,6 +85,7 @@ async def query(request: QueryRequest):
     )
     return result
 
+
 @app.get("/stats/{session_id}")
 async def stats(session_id: str):
     import chromadb
@@ -123,6 +124,7 @@ async def get_document(filename: str):
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(file_path, media_type="application/pdf")
+
 
 @app.get("/mindmap/{session_id}")
 async def mindmap(session_id: str):

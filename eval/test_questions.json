@@ -1,0 +1,185 @@
+[
+  {
+    "//": "NOTE: Questions for automotive_comprehensive_guide.pdf (12 questions across pages 0-4)",
+    "question": "What landmark event in 1886 is widely recognized as the birth of the modern automobile, and who was responsible for it?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 0
+  },
+  {
+    "question": "How did Henry Ford's moving assembly line in 1913 reduce the chassis assembly time and impact retail price?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 0
+  },
+  {
+    "question": "What technological limitations hindered late 19th and early 20th century electric vehicles despite their urban popularity?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 0
+  },
+  {
+    "question": "What occurs during the intake stroke and compression stroke in a four-stroke internal combustion engine?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 1
+  },
+  {
+    "question": "How does combustion initiation differ between gasoline engines and diesel engines during the power stroke?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 1
+  },
+  {
+    "question": "How do turbochargers, superchargers, and Variable Valve Timing (VVT) enhance the efficiency and power of modern ICEs?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 1
+  },
+  {
+    "question": "How do manual, automatic, dual-clutch, and continuously variable transmissions (CVTs) multiply engine torque?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 2
+  },
+  {
+    "question": "What are the handling and passenger space characteristics of Front-Wheel Drive versus Rear-Wheel Drive configurations?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 2
+  },
+  {
+    "question": "What are the three core mechanical systems that replace traditional ICE components in a Battery Electric Vehicle (BEV)?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 2
+  },
+  {
+    "question": "How does the power inverter function in an EV, and why do electric motors provide maximum torque at zero RPM?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 3
+  },
+  {
+    "question": "How does regenerative braking work when a driver lifts off the accelerator or presses the brake pedal?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 3
+  },
+  {
+    "question": "What radical benefits are promised regarding traffic efficiency, energy expenditure, and the elimination of human-error fatalities?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 4
+  },
+  {
+    "//": "NOTE: Questions for EAI_module41.pdf (12 questions across early, middle, and late pages 2-56)",
+    "question": "What are the course evaluation criteria and percentage weightages for quizzes, assignments, project, and end-semester?",
+    "expected_source": "EAI_module41.pdf",
+    "expected_page": 2
+  },
+  {
+    "question": "Why is Embedded Artificial Intelligence (EAI) needed to overcome cloud latency as global data exceeds 181 zettabytes?",
+    "expected_source": "EAI_module41.pdf",
+    "expected_page": 5
+  },
+  {
+    "question": "Explain the Sense-Decide-Act core loop of embedded intelligence in devices like smart fans or gesture-controlled lights.",
+    "expected_source": "EAI_module41.pdf",
+    "expected_page": 6
+  },
+  {
+    "question": "How does an EAI-based smart fan control system differ from a traditional threshold-based fan control setup?",
+    "expected_source": "EAI_module41.pdf",
+    "expected_page": 7
+  },
+  {
+    "question": "When does EAI become valuable over simple predictable environments, such as detecting unusual fan speed patterns for preventive maintenance?",
+    "expected_source": "EAI_module41.pdf",
+    "expected_page": 10
+  },
+  {
+    "question": "What hardware devices, processors, and edge AI accelerators are commonly used in embedded AI systems?",
+    "expected_source": "EAI_module41.pdf",
+    "expected_page": 13
+  },
+  {
+    "question": "What are the key embedded constraints including resource, real-time RTOS scheduling, cost, and reliability?",
+    "expected_source": "EAI_module41.pdf",
+    "expected_page": 14
+  },
+  {
+    "question": "What is the memory constraint in EAI regarding RAM, Flash, model parameters, and intermediate activations?",
+    "expected_source": "EAI_module41.pdf",
+    "expected_page": 15
+  },
+  {
+    "question": "What is a MAC operation and why is it a fundamental building block in DSP and EAI convolution algorithms?",
+    "expected_source": "EAI_module41.pdf",
+    "expected_page": 17
+  },
+  {
+    "question": "How is latency defined in embedded systems, and why does missing a deadline mean system failure in an obstacle-avoidance robot?",
+    "expected_source": "EAI_module41.pdf",
+    "expected_page": 18
+  },
+  {
+    "question": "What are the primary optimization goals and techniques when priorities shift from ML accuracy to embedded AI constraints?",
+    "expected_source": "EAI_module41.pdf",
+    "expected_page": 33
+  },
+  {
+    "question": "What trade-off between simplicity/speed and accuracy is discussed in model compression quantization?",
+    "expected_source": "EAI_module41.pdf",
+    "expected_page": 48
+  },
+  {
+    "//": "NOTE: Questions for Frequently asked Interview Questions and Hiring Process of Nvidia.pdf (12 questions across pages 0-3)",
+    "question": "What is the difference between stemming and lemmatization according to the interview questions?",
+    "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+    "expected_page": 0
+  },
+  {
+    "question": "What is the difference between Multi-Level Queue Scheduling (MLQ) and Priority Scheduling?",
+    "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+    "expected_page": 0
+  },
+  {
+    "question": "What is the difference between mutex and semaphore in operating systems?",
+    "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+    "expected_page": 0
+  },
+  {
+    "question": "What is a deadlock and what are the ACID properties in database management?",
+    "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+    "expected_page": 0
+  },
+  {
+    "question": "What are the coding questions listed for checking if N is a power of 2 and reversing the bits of a number?",
+    "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+    "expected_page": 0
+  },
+  {
+    "question": "In core C++ concepts, what is a stack pointer and how do you move the stack pointer up or down?",
+    "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+    "expected_page": 1
+  },
+  {
+    "question": "What is the difference between system software, BIOS, and firmware in operating systems?",
+    "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+    "expected_page": 1
+  },
+  {
+    "question": "What is the academic eligibility criteria (percentage and degrees) required for engineering roles at NVIDIA?",
+    "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+    "expected_page": 1
+  },
+  {
+    "question": "What are the selection rounds in NVIDIA's recruitment process for freshers from online round to technical rounds?",
+    "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+    "expected_page": 1
+  },
+  {
+    "question": "What specific questions were asked in NVIDIA technical interview regarding Linux booting, CUDA, and multithreading?",
+    "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+    "expected_page": 2
+  },
+  {
+    "question": "What diverse engineering job roles does NVIDIA offer including Software Engineer, AI/ML Engineer, and Systems Engineer?",
+    "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+    "expected_page": 2
+  },
+  {
+    "question": "What development, data tools, and testing skill requirements are specified for high-performance computing roles?",
+    "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+    "expected_page": 3
+  }
+]

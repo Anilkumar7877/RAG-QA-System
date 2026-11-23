@@ -16,3 +16,8 @@ backend/chroma_db/
 Thumbs.db
 
 data/
+
+# Local personal files
+INTERVIEW_PREP.md
+*interview_prep*
+*INTERVIEW_PREP*

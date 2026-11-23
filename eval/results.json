@@ -1,0 +1,527 @@
+{
+  "timestamp": "2026-11-15T18:20:40.679564",
+  "overall_average_hit_at_3": 100.0,
+  "total_documents_evaluated": 3,
+  "total_questions_evaluated": 36,
+  "per_pdf_results": [
+    {
+      "source_pdf": "automotive_comprehensive_guide.pdf",
+      "session_id": "session_2c279adfed52",
+      "page_count": 5,
+      "chunk_count": 34,
+      "question_count": 12,
+      "hit_at_3_count": 12,
+      "hit_at_3_pct": 100.0,
+      "hit_at_5_count": 12,
+      "hit_at_5_pct": 100.0,
+      "missed_at_3": [],
+      "missed_at_5": [],
+      "retrieval_latency_ms": {
+        "p50": 745.56,
+        "p95": 1376.04,
+        "mean": 896.46,
+        "raw": [
+          1025.0495999935083,
+          913.0284999846481,
+          1048.692399985157,
+          753.7689000018872,
+          737.3537999810651,
+          1776.1424999916926,
+          1000.9101000032388,
+          701.2200999888591,
+          736.552299989853,
+          718.4269000426866,
+          673.0817999923602,
+          673.2428999966942
+        ]
+      },
+      "end_to_end_latency_ms": {
+        "p50": 2687.7,
+        "p95": 10959.7,
+        "mean": 4206.51,
+        "raw": [
+          12794.246000004932,
+          2806.452899996657,
+          2353.887700010091,
+          2805.9158999822102,
+          2094.6185999782756,
+          9458.70640000794,
+          3054.915999993682,
+          1985.3826999897137,
+          2569.481000013184,
+          6709.860700007994,
+          1886.0641000210308,
+          1958.5520999971777
+        ]
+      },
+      "questions": [
+        {
+          "index": 1,
+          "question": "What landmark event in 1886 is widely recognized as the birth of the modern automobile, and who was responsible for it?",
+          "expected_source": "automotive_comprehensive_guide.pdf",
+          "expected_page": 0,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 1025.05,
+          "end_to_end_latency_ms": 12794.25
+        },
+        {
+          "index": 2,
+          "question": "How did Henry Ford's moving assembly line in 1913 reduce the chassis assembly time and impact retail price?",
+          "expected_source": "automotive_comprehensive_guide.pdf",
+          "expected_page": 0,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 913.03,
+          "end_to_end_latency_ms": 2806.45
+        },
+        {
+          "index": 3,
+          "question": "What technological limitations hindered late 19th and early 20th century electric vehicles despite their urban popularity?",
+          "expected_source": "automotive_comprehensive_guide.pdf",
+          "expected_page": 0,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 1048.69,
+          "end_to_end_latency_ms": 2353.89
+        },
+        {
+          "index": 4,
+          "question": "What occurs during the intake stroke and compression stroke in a four-stroke internal combustion engine?",
+          "expected_source": "automotive_comprehensive_guide.pdf",
+          "expected_page": 1,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 753.77,
+          "end_to_end_latency_ms": 2805.92
+        },
+        {
+          "index": 5,
+          "question": "How does combustion initiation differ between gasoline engines and diesel engines during the power stroke?",
+          "expected_source": "automotive_comprehensive_guide.pdf",
+          "expected_page": 1,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 737.35,
+          "end_to_end_latency_ms": 2094.62
+        },
+        {
+          "index": 6,
+          "question": "How do turbochargers, superchargers, and Variable Valve Timing (VVT) enhance the efficiency and power of modern ICEs?",
+          "expected_source": "automotive_comprehensive_guide.pdf",
+          "expected_page": 1,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 1776.14,
+          "end_to_end_latency_ms": 9458.71
+        },
+        {
+          "index": 7,
+          "question": "How do manual, automatic, dual-clutch, and continuously variable transmissions (CVTs) multiply engine torque?",
+          "expected_source": "automotive_comprehensive_guide.pdf",
+          "expected_page": 2,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 1000.91,
+          "end_to_end_latency_ms": 3054.92
+        },
+        {
+          "index": 8,
+          "question": "What are the handling and passenger space characteristics of Front-Wheel Drive versus Rear-Wheel Drive configurations?",
+          "expected_source": "automotive_comprehensive_guide.pdf",
+          "expected_page": 2,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 701.22,
+          "end_to_end_latency_ms": 1985.38
+        },
+        {
+          "index": 9,
+          "question": "What are the three core mechanical systems that replace traditional ICE components in a Battery Electric Vehicle (BEV)?",
+          "expected_source": "automotive_comprehensive_guide.pdf",
+          "expected_page": 2,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 736.55,
+          "end_to_end_latency_ms": 2569.48
+        },
+        {
+          "index": 10,
+          "question": "How does the power inverter function in an EV, and why do electric motors provide maximum torque at zero RPM?",
+          "expected_source": "automotive_comprehensive_guide.pdf",
+          "expected_page": 3,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 718.43,
+          "end_to_end_latency_ms": 6709.86
+        },
+        {
+          "index": 11,
+          "question": "How does regenerative braking work when a driver lifts off the accelerator or presses the brake pedal?",
+          "expected_source": "automotive_comprehensive_guide.pdf",
+          "expected_page": 3,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 673.08,
+          "end_to_end_latency_ms": 1886.06
+        },
+        {
+          "index": 12,
+          "question": "What radical benefits are promised regarding traffic efficiency, energy expenditure, and the elimination of human-error fatalities?",
+          "expected_source": "automotive_comprehensive_guide.pdf",
+          "expected_page": 4,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 673.24,
+          "end_to_end_latency_ms": 1958.55
+        }
+      ]
+    },
+    {
+      "source_pdf": "EAI_module41.pdf",
+      "session_id": "session_68a859afadad",
+      "page_count": 58,
+      "chunk_count": 71,
+      "question_count": 12,
+      "hit_at_3_count": 12,
+      "hit_at_3_pct": 100.0,
+      "hit_at_5_count": 12,
+      "hit_at_5_pct": 100.0,
+      "missed_at_3": [],
+      "missed_at_5": [],
+      "retrieval_latency_ms": {
+        "p50": 1007.15,
+        "p95": 1204.86,
+        "mean": 1001.44,
+        "raw": [
+          1198.8609000109136,
+          921.6361999860965,
+          1114.5217000157572,
+          811.6948999813758,
+          1108.0390000133775,
+          1071.36589998845,
+          1088.642000046093,
+          925.0719999545254,
+          1212.1838000020944,
+          942.9335999884643,
+          832.4673000024632,
+          789.902999997139
+        ]
+      },
+      "end_to_end_latency_ms": {
+        "p50": 3246.58,
+        "p95": 5700.82,
+        "mean": 3597.0,
+        "raw": [
+          3278.917999996338,
+          3357.525999948848,
+          4206.457399995998,
+          3626.0221999837086,
+          2802.5182000128552,
+          3593.1706999544986,
+          3022.5723999901675,
+          3214.2326000030152,
+          3207.8166999854147,
+          2952.835400006734,
+          7527.255600027274,
+          2374.634200008586
+        ]
+      },
+      "questions": [
+        {
+          "index": 1,
+          "question": "What are the course evaluation criteria and percentage weightages for quizzes, assignments, project, and end-semester?",
+          "expected_source": "EAI_module41.pdf",
+          "expected_page": 2,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 1198.86,
+          "end_to_end_latency_ms": 3278.92
+        },
+        {
+          "index": 2,
+          "question": "Why is Embedded Artificial Intelligence (EAI) needed to overcome cloud latency as global data exceeds 181 zettabytes?",
+          "expected_source": "EAI_module41.pdf",
+          "expected_page": 5,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 921.64,
+          "end_to_end_latency_ms": 3357.53
+        },
+        {
+          "index": 3,
+          "question": "Explain the Sense-Decide-Act core loop of embedded intelligence in devices like smart fans or gesture-controlled lights.",
+          "expected_source": "EAI_module41.pdf",
+          "expected_page": 6,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 1114.52,
+          "end_to_end_latency_ms": 4206.46
+        },
+        {
+          "index": 4,
+          "question": "How does an EAI-based smart fan control system differ from a traditional threshold-based fan control setup?",
+          "expected_source": "EAI_module41.pdf",
+          "expected_page": 7,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 811.69,
+          "end_to_end_latency_ms": 3626.02
+        },
+        {
+          "index": 5,
+          "question": "When does EAI become valuable over simple predictable environments, such as detecting unusual fan speed patterns for preventive maintenance?",
+          "expected_source": "EAI_module41.pdf",
+          "expected_page": 10,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 1108.04,
+          "end_to_end_latency_ms": 2802.52
+        },
+        {
+          "index": 6,
+          "question": "What hardware devices, processors, and edge AI accelerators are commonly used in embedded AI systems?",
+          "expected_source": "EAI_module41.pdf",
+          "expected_page": 13,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 1071.37,
+          "end_to_end_latency_ms": 3593.17
+        },
+        {
+          "index": 7,
+          "question": "What are the key embedded constraints including resource, real-time RTOS scheduling, cost, and reliability?",
+          "expected_source": "EAI_module41.pdf",
+          "expected_page": 14,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 1088.64,
+          "end_to_end_latency_ms": 3022.57
+        },
+        {
+          "index": 8,
+          "question": "What is the memory constraint in EAI regarding RAM, Flash, model parameters, and intermediate activations?",
+          "expected_source": "EAI_module41.pdf",
+          "expected_page": 15,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 925.07,
+          "end_to_end_latency_ms": 3214.23
+        },
+        {
+          "index": 9,
+          "question": "What is a MAC operation and why is it a fundamental building block in DSP and EAI convolution algorithms?",
+          "expected_source": "EAI_module41.pdf",
+          "expected_page": 17,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 1212.18,
+          "end_to_end_latency_ms": 3207.82
+        },
+        {
+          "index": 10,
+          "question": "How is latency defined in embedded systems, and why does missing a deadline mean system failure in an obstacle-avoidance robot?",
+          "expected_source": "EAI_module41.pdf",
+          "expected_page": 18,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 942.93,
+          "end_to_end_latency_ms": 2952.84
+        },
+        {
+          "index": 11,
+          "question": "What are the primary optimization goals and techniques when priorities shift from ML accuracy to embedded AI constraints?",
+          "expected_source": "EAI_module41.pdf",
+          "expected_page": 33,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 832.47,
+          "end_to_end_latency_ms": 7527.26
+        },
+        {
+          "index": 12,
+          "question": "What trade-off between simplicity/speed and accuracy is discussed in model compression quantization?",
+          "expected_source": "EAI_module41.pdf",
+          "expected_page": 48,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 789.9,
+          "end_to_end_latency_ms": 2374.63
+        }
+      ]
+    },
+    {
+      "source_pdf": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+      "session_id": "session_83efc75f4922",
+      "page_count": 4,
+      "chunk_count": 11,
+      "question_count": 12,
+      "hit_at_3_count": 12,
+      "hit_at_3_pct": 100.0,
+      "hit_at_5_count": 12,
+      "hit_at_5_pct": 100.0,
+      "missed_at_3": [],
+      "missed_at_5": [],
+      "retrieval_latency_ms": {
+        "p50": 470.75,
+        "p95": 561.17,
+        "mean": 484.73,
+        "raw": [
+          470.6634999602102,
+          473.19180000340566,
+          465.42799996677786,
+          458.1091000000015,
+          488.94740000832826,
+          504.1546000284143,
+          453.445199993439,
+          458.8109000469558,
+          479.1657999739982,
+          630.8566000079736,
+          463.14010000787675,
+          470.8410000312142
+        ]
+      },
+      "end_to_end_latency_ms": {
+        "p50": 2147.86,
+        "p95": 29747.87,
+        "mean": 6999.67,
+        "raw": [
+          2136.6228999686427,
+          1455.3198000066914,
+          1538.6132000130601,
+          54783.161900006235,
+          1958.1714000087231,
+          2159.095500013791,
+          2782.7020999975502,
+          9264.447699999437,
+          2327.44179997826,
+          1685.2846999536268,
+          2198.2626999961212,
+          1706.9101999513805
+        ]
+      },
+      "questions": [
+        {
+          "index": 1,
+          "question": "What is the difference between stemming and lemmatization according to the interview questions?",
+          "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+          "expected_page": 0,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 470.66,
+          "end_to_end_latency_ms": 2136.62
+        },
+        {
+          "index": 2,
+          "question": "What is the difference between Multi-Level Queue Scheduling (MLQ) and Priority Scheduling?",
+          "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+          "expected_page": 0,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 473.19,
+          "end_to_end_latency_ms": 1455.32
+        },
+        {
+          "index": 3,
+          "question": "What is the difference between mutex and semaphore in operating systems?",
+          "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+          "expected_page": 0,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 465.43,
+          "end_to_end_latency_ms": 1538.61
+        },
+        {
+          "index": 4,
+          "question": "What is a deadlock and what are the ACID properties in database management?",
+          "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+          "expected_page": 0,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 458.11,
+          "end_to_end_latency_ms": 54783.16
+        },
+        {
+          "index": 5,
+          "question": "What are the coding questions listed for checking if N is a power of 2 and reversing the bits of a number?",
+          "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+          "expected_page": 0,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 488.95,
+          "end_to_end_latency_ms": 1958.17
+        },
+        {
+          "index": 6,
+          "question": "In core C++ concepts, what is a stack pointer and how do you move the stack pointer up or down?",
+          "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+          "expected_page": 1,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 504.15,
+          "end_to_end_latency_ms": 2159.1
+        },
+        {
+          "index": 7,
+          "question": "What is the difference between system software, BIOS, and firmware in operating systems?",
+          "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+          "expected_page": 1,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 453.45,
+          "end_to_end_latency_ms": 2782.7
+        },
+        {
+          "index": 8,
+          "question": "What is the academic eligibility criteria (percentage and degrees) required for engineering roles at NVIDIA?",
+          "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+          "expected_page": 1,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 458.81,
+          "end_to_end_latency_ms": 9264.45
+        },
+        {
+          "index": 9,
+          "question": "What are the selection rounds in NVIDIA's recruitment process for freshers from online round to technical rounds?",
+          "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+          "expected_page": 1,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 479.17,
+          "end_to_end_latency_ms": 2327.44
+        },
+        {
+          "index": 10,
+          "question": "What specific questions were asked in NVIDIA technical interview regarding Linux booting, CUDA, and multithreading?",
+          "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+          "expected_page": 2,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 630.86,
+          "end_to_end_latency_ms": 1685.28
+        },
+        {
+          "index": 11,
+          "question": "What diverse engineering job roles does NVIDIA offer including Software Engineer, AI/ML Engineer, and Systems Engineer?",
+          "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+          "expected_page": 2,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 463.14,
+          "end_to_end_latency_ms": 2198.26
+        },
+        {
+          "index": 12,
+          "question": "What development, data tools, and testing skill requirements are specified for high-performance computing roles?",
+          "expected_source": "Frequently asked Interview Questions and Hiring Process of Nvidia.pdf",
+          "expected_page": 3,
+          "hit_at_3": true,
+          "hit_at_5": true,
+          "retrieval_latency_ms": 470.84,
+          "end_to_end_latency_ms": 1706.91
+        }
+      ]
+    }
+  ]
+}

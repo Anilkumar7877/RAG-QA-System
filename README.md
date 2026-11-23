@@ -315,6 +315,43 @@ Answer + Citations
 
 ---
 
+## 🧪 Evaluation & Benchmarking
+
+The repository includes an automated evaluation suite to measure retrieval accuracy (Hit@3 and Hit@5), corpus ingestion statistics, and latency benchmarks across retrieval-only and end-to-end question answering.
+
+### Running the Evaluation
+
+To run the evaluation script:
+
+```bash
+python eval/run_eval.py
+```
+
+### Test Questions Dataset
+
+The test suite evaluates queries defined in `eval/test_questions.json` with the following structure:
+
+```json
+[
+  {
+    "//": "NOTE: Fill in 30-50 real questions from your own documents.",
+    "question": "What landmark event in 1886 is widely recognized as the birth of the modern automobile?",
+    "expected_source": "automotive_comprehensive_guide.pdf",
+    "expected_page": 0
+  }
+]
+```
+
+### Evaluation Output
+
+The script outputs:
+1. **Corpus Statistics**: Number of unique source documents, total indexed pages, and total text chunks stored in ChromaDB.
+2. **Retrieval Accuracy**: Hit@3 and Hit@5 hit rates matching both expected document source and target page number, along with any missed questions.
+3. **Latency Benchmarks**: `p50`, `p95`, and `mean` latency in milliseconds for both retrieval-only and end-to-end (retrieval + Gemini answer generation), excluding 3 initial warm-up queries.
+4. **Persistent Export**: Writes a full timestamped breakdown to `eval/results.json`.
+
+---
+
 ## 📜 License
 
 This project is licensed under the MIT License.

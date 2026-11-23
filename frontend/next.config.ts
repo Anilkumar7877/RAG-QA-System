@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
         // In local development, proxy to the uvicorn server running on port 8000
         destination: process.env.NODE_ENV === "production"
           ? "/api"
-          : "http://localhost:8000/api/:path*",
+          : "http://localhost:8000/:path*",
       },
     ];
   },
