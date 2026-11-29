@@ -12,15 +12,15 @@ CHROMA_PATH = "./chroma_db"
 # Cache embedding model globally to avoid loading it on every ingestion request
 embeddings_model = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
 
-def ingest_pdf(pdf_path: str, session_id: str) -> int:
+def ingest_pdf(pdf_path: str, session_id: str, progress_callback=None) -> int:
     print(f"Loading {pdf_path}...")
     loader = PyMuPDFLoader(pdf_path)
     docs = loader.load()
     print(f"  Loaded {len(docs)} pages")
 
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=500,
-        chunk_overlap=50
+        chunk_size=1200,
+        chunk_overlap=150
     )
     chunks = splitter.split_documents(docs)
     print(f"  Split into {len(chunks)} chunks")
@@ -30,6 +30,15 @@ def ingest_pdf(pdf_path: str, session_id: str) -> int:
             f"No text extracted from {pdf_path}. "
             "PDF may be scanned or image-based."
         )
+
+    if len(chunks) > 300:
+        raise ValueError(
+            f"Document is too large: {len(chunks)} chunks exceeds the 300 chunks limit. "
+            "Please upload a smaller document."
+        )
+
+    if progress_callback:
+        progress_callback(f"Embedding {len(chunks)}/{len(chunks)} chunks...")
 
     # Each session gets its own isolated collection
     Chroma.from_documents(

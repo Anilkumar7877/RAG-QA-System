@@ -55,6 +55,7 @@ def format_docs(docs):
         for doc in docs
     )
 
+
 def get_chain(session_id: str, restrict_to_pdf: bool = True):
     vectorstore = Chroma(
         persist_directory=CHROMA_PATH,

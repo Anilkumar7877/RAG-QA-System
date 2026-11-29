@@ -8,17 +8,18 @@ from langchain_core.output_parsers import StrOutputParser
 from hybrid_retriever import get_hybrid_retriever
 from reranker import RerankingRetriever
 
+from embeddings import get_embeddings_model
+
 load_dotenv()
+load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
+load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
+load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", "backend", ".env"))
 
 IS_VERCEL = os.getenv("VERCEL") is not None
 CHROMA_PATH = "/tmp/chroma_db" if IS_VERCEL else os.getenv("CHROMA_PATH", "./chroma_db")
 
-# Cache Google Generative AI embedding model globally to avoid loading it on every query
-# Using models/text-embedding-004 is free, fast, and does not require PyTorch/sentence-transformers
-embeddings_model = GoogleGenerativeAIEmbeddings(
-    model="models/gemini-embedding-001",
-    google_api_key=os.getenv("GEMINI_API_KEY")
-)
+# Cache configured embedding model globally to avoid loading it on every query
+embeddings_model = get_embeddings_model()
 
 STRICT_PROMPT_TEMPLATE = """
 You are an expert, helpful assistant. Answer the question thoroughly and completely using ONLY the context provided below.

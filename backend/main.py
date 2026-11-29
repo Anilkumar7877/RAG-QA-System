@@ -3,8 +3,9 @@ import re
 import json
 import uuid
 import shutil
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.responses import FileResponse
+import asyncio
+from fastapi import FastAPI, UploadFile, File, HTTPException, Query
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
@@ -41,12 +42,14 @@ class QueryResponse(BaseModel):
 
 
 @app.get("/health")
+@app.get("/api/health")
 def health():
     return {"status": "ok"}
 
 
 @app.post("/ingest")
-async def ingest(file: UploadFile = File(...)):
+@app.post("/api/ingest")
+async def ingest(file: UploadFile = File(...), stream: bool = Query(False)):
     if not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
 
@@ -57,10 +60,68 @@ async def ingest(file: UploadFile = File(...)):
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
+    if stream:
+        async def stream_generator():
+            progress_queue = asyncio.Queue()
+            running_loop = asyncio.get_running_loop()
+
+            def progress_callback(message: str):
+                running_loop.call_soon_threadsafe(
+                    progress_queue.put_nowait,
+                    {"type": "progress", "message": message}
+                )
+
+            def run_worker():
+                try:
+                    chunk_count = ingest_pdf(
+                        file_path,
+                        session_id,
+                        progress_callback=progress_callback
+                    )
+                    running_loop.call_soon_threadsafe(
+                        progress_queue.put_nowait,
+                        {
+                            "type": "done",
+                            "message": f"Successfully ingested {file.filename}",
+                            "chunks": chunk_count,
+                            "filename": file.filename,
+                            "session_id": session_id
+                        }
+                    )
+                except ValueError as e:
+                    running_loop.call_soon_threadsafe(
+                        progress_queue.put_nowait,
+                        {"type": "error", "message": str(e)}
+                    )
+                except Exception as e:
+                    running_loop.call_soon_threadsafe(
+                        progress_queue.put_nowait,
+                        {"type": "error", "message": str(e)}
+                    )
+
+            running_loop.run_in_executor(None, run_worker)
+
+            while True:
+                item = await progress_queue.get()
+                yield json.dumps(item) + "\n"
+                if item["type"] in ("done", "error"):
+                    break
+
+        return StreamingResponse(
+            stream_generator(),
+            media_type="application/x-ndjson",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no"
+            }
+        )
+
     try:
         chunk_count = ingest_pdf(file_path, session_id)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
     return {
         "message": f"Successfully ingested {file.filename}",
@@ -71,6 +132,7 @@ async def ingest(file: UploadFile = File(...)):
 
 
 @app.post("/query", response_model=QueryResponse)
+@app.post("/api/query", response_model=QueryResponse)
 async def query(request: QueryRequest):
     if not request.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty")
@@ -87,6 +149,7 @@ async def query(request: QueryRequest):
 
 
 @app.get("/stats/{session_id}")
+@app.get("/api/stats/{session_id}")
 async def stats(session_id: str):
     import chromadb
     client = chromadb.PersistentClient(path="./chroma_db")
@@ -119,6 +182,7 @@ async def stats(session_id: str):
 
 
 @app.get("/document/{filename}")
+@app.get("/api/document/{filename}")
 async def get_document(filename: str):
     file_path = os.path.join(UPLOAD_DIR, filename)
     if not os.path.exists(file_path):
@@ -127,6 +191,7 @@ async def get_document(filename: str):
 
 
 @app.get("/mindmap/{session_id}")
+@app.get("/api/mindmap/{session_id}")
 async def mindmap(session_id: str):
     # Check cache first to avoid redundant LLM calls
     cache_path = os.path.join(UPLOAD_DIR, f"cache_mindmap_{session_id}.json")
@@ -206,6 +271,7 @@ Document content:
 
 
 @app.get("/summary/{session_id}")
+@app.get("/api/summary/{session_id}")
 async def summary(session_id: str):
     # Check cache first to avoid redundant LLM calls
     cache_path = os.path.join(UPLOAD_DIR, f"cache_summary_{session_id}.json")

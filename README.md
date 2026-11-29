@@ -227,11 +227,19 @@ pip install -r requirements.txt
 
 ### Configure Environment Variables
 
-Create a `.env` file in the `backend` folder:
+Create a `.env` file in the `backend` or `frontend/api` folder:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key_here
+HF_TOKEN=your_huggingface_token_here
+EMBEDDING_PROVIDER=huggingface
 ```
+
+#### Vercel Environment Variables
+When deploying to Vercel, configure the following in **Project Settings > Environment Variables**:
+- `GEMINI_API_KEY`: Your Google Gemini API key (used for LLM question answering, mindmaps, and topic summaries).
+- `HF_TOKEN`: Your Hugging Face user access token (used for Hugging Face Inference API embeddings with `sentence-transformers/all-MiniLM-L6-v2`, requiring zero PyTorch or heavy dependencies in the serverless bundle).
+- `EMBEDDING_PROVIDER`: Set to `huggingface` (default) or `gemini`.
 
 ### Start Backend Server
 

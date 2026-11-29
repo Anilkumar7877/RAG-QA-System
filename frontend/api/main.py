@@ -3,13 +3,21 @@ import re
 import json
 import uuid
 import shutil
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.responses import FileResponse
+import asyncio
+from fastapi import FastAPI, UploadFile, File, HTTPException, Query
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
 from ingest import ingest_pdf
+from embeddings import (
+    is_embedding_limit_error,
+    EmbeddingLimitException,
+    EMBEDDING_LIMIT_MESSAGE,
+    get_embedding_provider,
+    get_embedding_model_name
+)
 from chain import ask
 
 load_dotenv()
@@ -49,12 +57,14 @@ class QueryResponse(BaseModel):
 
 
 @app.get("/api/health")
+@app.get("/health")
 def health():
     return {"status": "ok", "vercel": IS_VERCEL}
 
 
 @app.post("/api/ingest")
-async def ingest(file: UploadFile = File(...)):
+@app.post("/ingest")
+async def ingest(file: UploadFile = File(...), stream: bool = Query(False)):
     if not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported")
 
@@ -65,10 +75,82 @@ async def ingest(file: UploadFile = File(...)):
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
+    if stream:
+        async def stream_generator():
+            progress_queue = asyncio.Queue()
+            running_loop = asyncio.get_running_loop()
+
+            def progress_callback(message: str):
+                running_loop.call_soon_threadsafe(
+                    progress_queue.put_nowait,
+                    {"type": "progress", "message": message}
+                )
+
+            def run_worker():
+                try:
+                    chunk_count = ingest_pdf(
+                        file_path,
+                        session_id,
+                        progress_callback=progress_callback
+                    )
+                    running_loop.call_soon_threadsafe(
+                        progress_queue.put_nowait,
+                        {
+                            "type": "done",
+                            "message": f"Successfully ingested {file.filename}",
+                            "chunks": chunk_count,
+                            "filename": file.filename,
+                            "session_id": session_id
+                        }
+                    )
+                except EmbeddingLimitException:
+                    running_loop.call_soon_threadsafe(
+                        progress_queue.put_nowait,
+                        {"type": "error", "message": EMBEDDING_LIMIT_MESSAGE}
+                    )
+                except ValueError as e:
+                    running_loop.call_soon_threadsafe(
+                        progress_queue.put_nowait,
+                        {"type": "error", "message": str(e)}
+                    )
+                except Exception as e:
+                    if is_embedding_limit_error(e):
+                        error_msg = EMBEDDING_LIMIT_MESSAGE
+                    else:
+                        error_msg = "Failed to process document. Please try again."
+                    running_loop.call_soon_threadsafe(
+                        progress_queue.put_nowait,
+                        {"type": "error", "message": error_msg}
+                    )
+
+            running_loop.run_in_executor(None, run_worker)
+
+            while True:
+                item = await progress_queue.get()
+                yield json.dumps(item) + "\n"
+                if item["type"] in ("done", "error"):
+                    break
+
+        return StreamingResponse(
+            stream_generator(),
+            media_type="application/x-ndjson",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no"
+            }
+        )
+
+    # Non-streaming processing
     try:
         chunk_count = ingest_pdf(file_path, session_id)
+    except EmbeddingLimitException:
+        raise HTTPException(status_code=429, detail=EMBEDDING_LIMIT_MESSAGE)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:
+        if is_embedding_limit_error(e):
+            raise HTTPException(status_code=429, detail=EMBEDDING_LIMIT_MESSAGE)
+        raise HTTPException(status_code=500, detail="Failed to process document. Please try again.")
 
     return {
         "message": f"Successfully ingested {file.filename}",
@@ -79,22 +161,29 @@ async def ingest(file: UploadFile = File(...)):
 
 
 @app.post("/api/query", response_model=QueryResponse)
+@app.post("/query", response_model=QueryResponse)
 async def query(request: QueryRequest):
     if not request.question.strip():
         raise HTTPException(status_code=400, detail="Question cannot be empty")
     if not request.session_id:
         raise HTTPException(status_code=400, detail="No document uploaded. Please upload a PDF first.")
 
-    result = ask(
-        question=request.question,
-        session_id=request.session_id,
-        chat_history=request.chat_history,
-        restrict_to_pdf=request.restrict_to_pdf
-    )
-    return result
+    try:
+        result = ask(
+            question=request.question,
+            session_id=request.session_id,
+            chat_history=request.chat_history,
+            restrict_to_pdf=request.restrict_to_pdf
+        )
+        return result
+    except Exception as e:
+        if is_embedding_limit_error(e):
+            raise HTTPException(status_code=429, detail=EMBEDDING_LIMIT_MESSAGE)
+        raise HTTPException(status_code=500, detail="Error answering question")
 
 
 @app.get("/api/stats/{session_id}")
+@app.get("/stats/{session_id}")
 async def stats(session_id: str):
     import chromadb
     client = chromadb.PersistentClient(path=CHROMA_PATH)
@@ -110,13 +199,20 @@ async def stats(session_id: str):
         print("Error fetching stats:", e)
         chunk_count = 0
 
+    provider = get_embedding_provider()
+    embedding_desc = (
+        "Hugging Face (sentence-transformers/all-MiniLM-L6-v2)"
+        if provider == "huggingface"
+        else "Google Gemini (gemini-embedding-001)"
+    )
+
     return {
         "session_id": session_id,
         "filename": filename,
         "chunks": chunk_count,
         "retrieval_mode": "Hybrid BM25 + Semantic",
         "reranking": "Cross-Encoder (ms-marco-MiniLM-L-6-v2)",
-        "embedding_model": "Google text-embedding-004",
+        "embedding_model": embedding_desc,
         "llm": "Gemini 2.5 Flash",
         "ragas_baseline": {
             "faithfulness": 0.815,
@@ -127,6 +223,7 @@ async def stats(session_id: str):
 
 
 @app.get("/api/document/{filename}")
+@app.get("/document/{filename}")
 async def get_document(filename: str):
     file_path = os.path.join(UPLOAD_DIR, filename)
     if not os.path.exists(file_path):
@@ -135,6 +232,7 @@ async def get_document(filename: str):
 
 
 @app.get("/api/mindmap/{session_id}")
+@app.get("/mindmap/{session_id}")
 async def mindmap(session_id: str):
     # Check cache first to avoid redundant LLM calls
     cache_path = os.path.join(UPLOAD_DIR, f"cache_mindmap_{session_id}.json")
@@ -189,7 +287,12 @@ Document content:
 {chunks_text[:3000]}
 """
 
-    response = llm.invoke(prompt).content
+    try:
+        response = llm.invoke(prompt).content
+    except Exception as e:
+        if is_embedding_limit_error(e):
+            raise HTTPException(status_code=429, detail=EMBEDDING_LIMIT_MESSAGE)
+        raise HTTPException(status_code=500, detail="Failed to generate mind map")
 
     # Clean response — robustly extract JSON block if present
     clean = response.strip()
@@ -214,6 +317,7 @@ Document content:
 
 
 @app.get("/api/summary/{session_id}")
+@app.get("/summary/{session_id}")
 async def summary(session_id: str):
     # Check cache first to avoid redundant LLM calls
     cache_path = os.path.join(UPLOAD_DIR, f"cache_summary_{session_id}.json")
@@ -232,15 +336,13 @@ async def summary(session_id: str):
     try:
         collection = client.get_collection(session_id)
         data = collection.get(limit=20)  # first 20 chunks enough for core topics
-        
-        # Format chunk texts with their page numbers
+
         formatted_chunks = []
         for idx, doc_text in enumerate(data["documents"]):
             page = data["metadatas"][idx].get("page", "?") if data["metadatas"] else "?"
-            # Convert 0-indexed to 1-indexed for readable presentation
             display_page = page + 1 if isinstance(page, int) else page
             formatted_chunks.append(f"[Page {display_page}]: {doc_text}")
-        
+
         chunks_text = "\n\n".join(formatted_chunks)
     except Exception as e:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -274,22 +376,24 @@ Document content:
 {chunks_text[:4000]}
 """
 
-    response = llm.invoke(prompt).content
+    try:
+        response = llm.invoke(prompt).content
+    except Exception as e:
+        if is_embedding_limit_error(e):
+            raise HTTPException(status_code=429, detail=EMBEDDING_LIMIT_MESSAGE)
+        raise HTTPException(status_code=500, detail="Failed to generate document summary")
 
-    # Clean response — robustly extract JSON block if present
     clean = response.strip()
     match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", clean)
     if match:
         clean = match.group(1).strip()
     else:
-        # Fallback to outer-most curly braces
         match = re.search(r"(\{[\s\S]*\})", clean)
         if match:
             clean = match.group(1).strip()
 
     try:
         result = json.loads(clean)
-        # Cache the generated summary cards
         with open(cache_path, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False)
     except json.JSONDecodeError:

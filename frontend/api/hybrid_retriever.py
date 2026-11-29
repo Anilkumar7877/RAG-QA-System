@@ -1,5 +1,5 @@
 import os
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from embeddings import get_embeddings_model
 from langchain_chroma import Chroma
 from langchain_community.retrievers import BM25Retriever
 try:
@@ -10,12 +10,8 @@ except ImportError:
 IS_VERCEL = os.getenv("VERCEL") is not None
 CHROMA_PATH = "/tmp/chroma_db" if IS_VERCEL else os.getenv("CHROMA_PATH", "./chroma_db")
 
-# Cache Google Generative AI embedding model globally to avoid loading it on every query
-# Using models/text-embedding-004 is free, fast, and does not require PyTorch/sentence-transformers
-embeddings_model = GoogleGenerativeAIEmbeddings(
-    model="models/gemini-embedding-001",
-    google_api_key=os.getenv("GEMINI_API_KEY")
-)
+# Cache configured embedding model globally to avoid loading it on every query
+embeddings_model = get_embeddings_model()
 
 def get_hybrid_retriever(session_id: str, docs=None, k: int = 3):
     # Semantic retriever

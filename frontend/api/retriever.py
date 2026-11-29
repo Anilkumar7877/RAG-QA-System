@@ -1,6 +1,6 @@
 import os
 from dotenv import load_dotenv
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from embeddings import get_embeddings_model
 from langchain_community.vectorstores import Chroma
 
 load_dotenv()
@@ -9,10 +9,7 @@ IS_VERCEL = os.getenv("VERCEL") is not None
 CHROMA_PATH = "/tmp/chroma_db" if IS_VERCEL else os.getenv("CHROMA_PATH", "./chroma_db")
 
 def get_relevant_chunks(query: str, k: int = 5):
-    embeddings = GoogleGenerativeAIEmbeddings(
-        model="models/gemini-embedding-001",
-        google_api_key=os.getenv("GEMINI_API_KEY")
-    )
+    embeddings = get_embeddings_model()
     
     vectorstore = Chroma(
         persist_directory=CHROMA_PATH,

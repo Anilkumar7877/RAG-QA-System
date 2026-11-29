@@ -257,22 +257,134 @@ export default function Home() {
     setUploadStatus("Uploading and parsing document...");
     const formData = new FormData();
     formData.append("file", file);
+
     try {
-      const res = await axios.post(`${API}/ingest`, formData);
-      const newSessionId = res.data.session_id;
+      const response = await fetch(`${API}/ingest?stream=true`, {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!response.ok) {
+        if (response.status === 429) {
+          throw new Error("Embedding limit reached, try again later.");
+        }
+        let errorDetail = "Upload failed";
+        try {
+          const errorData = await response.json();
+          errorDetail = errorData.detail || errorData.message || "Upload failed";
+        } catch {
+          try {
+            errorDetail = await response.text();
+          } catch {}
+        }
+        throw new Error(errorDetail || "Upload failed");
+      }
+
+      const contentType = response.headers.get("content-type") || "";
+      let completedData: any = null;
+
+      if (contentType.includes("application/json")) {
+        const data = await response.json();
+        if (data.session_id || data.type === "done") {
+          completedData = data;
+        } else if (data.type === "error" || data.detail) {
+          throw new Error(data.message || data.detail || "Upload failed");
+        }
+      } else {
+        const reader = response.body?.getReader();
+        if (!reader) {
+          throw new Error("Failed to read server response stream");
+        }
+
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            try {
+              const data = JSON.parse(line);
+              if (data.type === "progress") {
+                setUploadStatus(data.message);
+              } else if (data.type === "done" || data.session_id) {
+                completedData = data;
+              } else if (data.type === "error") {
+                throw new Error(data.message);
+              } else if (data.detail) {
+                throw new Error(data.detail);
+              }
+            } catch (jsonErr: any) {
+              if (jsonErr.message && !jsonErr.message.includes("JSON")) {
+                throw jsonErr;
+              }
+            }
+          }
+        }
+
+        if (buffer.trim()) {
+          try {
+            const data = JSON.parse(buffer);
+            if (data.type === "done" || data.session_id) {
+              completedData = data;
+            } else if (data.type === "error") {
+              throw new Error(data.message);
+            } else if (data.detail) {
+              throw new Error(data.detail);
+            }
+          } catch (jsonErr: any) {
+            if (jsonErr.message && !jsonErr.message.includes("JSON")) {
+              throw jsonErr;
+            }
+          }
+        }
+      }
+
+      if (!completedData) {
+        throw new Error("Upload ended unexpectedly without completion.");
+      }
+
+      const newSessionId = completedData.session_id;
       setSessionId(newSessionId);
-      setFilename(res.data.filename);
+      setFilename(completedData.filename);
 
       // Update URL with session_id parameter
       const nextUrl = `${window.location.pathname}?session_id=${newSessionId}`;
       window.history.pushState(null, "", nextUrl);
 
-      setUploadStatus(`✅ ${res.data.filename} ingested — ${res.data.chunks} chunks`);
+      setUploadStatus(`✅ ${completedData.filename} ingested — ${completedData.chunks} chunks`);
       const statsRes = await axios.get(`${API}/stats/${newSessionId}`);
       setStats(statsRes.data);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      setUploadStatus("❌ Upload failed");
+      const rawMessage = err?.message || "";
+      const isEmbeddingLimit =
+        rawMessage.includes("Embedding limit reached") ||
+        rawMessage.includes("limit reached") ||
+        rawMessage.includes("429") ||
+        rawMessage.includes("402") ||
+        rawMessage.includes("credit") ||
+        rawMessage.includes("quota") ||
+        rawMessage.includes("resource") ||
+        rawMessage.includes("payment");
+
+      if (isEmbeddingLimit) {
+        setUploadStatus("Embedding limit reached, try again later.");
+      } else if (rawMessage.includes("too large") || rawMessage.includes("limit")) {
+        setUploadStatus(`❌ ${rawMessage}`);
+      } else {
+        setUploadStatus(
+          rawMessage.startsWith("❌")
+            ? rawMessage
+            : `❌ ${rawMessage || "Upload failed"}`
+        );
+      }
     } finally {
       setUploading(false);
     }
@@ -308,10 +420,21 @@ export default function Home() {
         sources: res.data.sources,
       };
       setMessages((prev) => [...prev, botMsg]);
-    } catch {
+    } catch (err: any) {
+      const isLimit =
+        err?.response?.status === 429 ||
+        err?.response?.status === 402 ||
+        err?.response?.data?.detail?.includes("limit reached") ||
+        err?.message?.includes("limit reached") ||
+        err?.message?.includes("429") ||
+        err?.message?.includes("402") ||
+        err?.message?.includes("credit");
+      const errorMessage = isLimit
+        ? "Embedding limit reached, try again later."
+        : "❌ Something went wrong.";
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", content: "❌ Something went wrong." },
+        { role: "assistant", content: errorMessage },
       ]);
     } finally {
       setLoading(false);
@@ -599,7 +722,15 @@ export default function Home() {
             />
           </div>
           {uploadStatus && (
-            <p className="mt-4 text-xs font-semibold text-emerald-400 bg-emerald-500/5 border border-emerald-500/10 py-2 px-3 rounded-lg animate-pulse">
+            <p
+              className={`mt-4 text-xs font-semibold py-2 px-3 rounded-lg ${
+                uploadStatus.includes("limit reached") ||
+                uploadStatus.includes("limit") ||
+                uploadStatus.startsWith("❌")
+                  ? "text-rose-400 bg-rose-500/10 border border-rose-500/20"
+                  : "text-emerald-400 bg-emerald-500/5 border border-emerald-500/10 animate-pulse"
+              }`}
+            >
               {uploadStatus}
             </p>
           )}
