@@ -14,6 +14,7 @@ interface Message {
   role: "user" | "assistant";
   content: string;
   sources?: Source[];
+  model?: string;
 }
 
 type BlockType = 'paragraph' | 'list' | 'header' | 'space' | 'fallback_notice';
@@ -418,6 +419,7 @@ export default function Home() {
         role: "assistant",
         content: res.data.answer,
         sources: res.data.sources,
+        model: res.data.model,
       };
       setMessages((prev) => [...prev, botMsg]);
     } catch (err: any) {
@@ -638,7 +640,18 @@ export default function Home() {
                     {msg.role === "user" ? (
                       <p className="whitespace-pre-wrap font-sans">{msg.content}</p>
                     ) : (
-                      <MarkdownText text={msg.content} />
+                      <>
+                        {msg.model && msg.model !== "none" && (
+                          <div className="flex items-center gap-1.5 mb-2 pb-1.5 border-b border-slate-700/50 text-[10px] select-none">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                            <span className="font-semibold text-slate-400 uppercase tracking-wider">Model:</span>
+                            <span className="font-mono text-amber-300 bg-slate-900/60 px-1.5 py-0.5 rounded border border-slate-700/70">
+                              {msg.model}
+                            </span>
+                          </div>
+                        )}
+                        <MarkdownText text={msg.content} />
+                      </>
                     )}
                     {msg.sources && msg.sources.length > 0 && (
                       <div className="mt-2.5 pt-2 border-t border-slate-700/50">
