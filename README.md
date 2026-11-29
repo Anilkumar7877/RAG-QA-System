@@ -143,16 +143,16 @@ Next.js Chat Interface
 
 ## 🛠️ Tech Stack
 
-| Category        | Technology                     |
-| --------------- | ------------------------------ |
-| Frontend        | Next.js + Tailwind CSS         |
-| Backend         | FastAPI                        |
-| LLM             | Gemini 2.5 Flash               |
-| Framework       | LangChain LCEL                 |
-| Embeddings      | HuggingFace `all-MiniLM-L6-v2` |
-| Vector Database | ChromaDB                       |
-| PDF Processing  | PyMuPDF                        |
-| Language        | Python                         |
+| Category        | Technology                                                      |
+| --------------- | --------------------------------------------------------------- |
+| Frontend        | Next.js + Tailwind CSS                                          |
+| Backend         | FastAPI                                                         |
+| LLM & Fallbacks | Gemini & Gemma Fallback Chain (LangChain `with_fallbacks`)     |
+| Framework       | LangChain LCEL                                                  |
+| Embeddings      | HuggingFace `all-MiniLM-L6-v2`                                  |
+| Vector Database | ChromaDB                                                        |
+| PDF Processing  | PyMuPDF                                                         |
+| Language        | Python                                                          |
 
 ---
 
@@ -230,14 +230,44 @@ pip install -r requirements.txt
 Create a `.env` file in the `backend` or `frontend/api` folder:
 
 ```env
+# Google AI Studio / Gemini API Key
+GOOGLE_API_KEY=your_google_api_key_here
 GEMINI_API_KEY=your_gemini_api_key_here
+
+# LLM Fallback Chain Models (Exact Google AI Studio Model IDs)
+GEMINI_MODEL_1=gemini-3.1-flash-lite
+GEMINI_MODEL_2=gemini-3.5-flash-lite
+GEMMA_MODEL_1=gemma-4-31b-it
+GEMMA_MODEL_2=gemma-4-26b-a4b-it
+
+# Hugging Face Access Token
 HF_TOKEN=your_huggingface_token_here
+
+# Embedding Provider: huggingface (default) or gemini
 EMBEDDING_PROVIDER=huggingface
 ```
 
+#### LLM Fallback Chain Architecture
+To ensure high availability and resilience against 429 quota exhaustion, the app implements an automatic LLM fallback chain using LangChain's `with_fallbacks`:
+1. **Primary Model**: `GEMINI_MODEL_1` (`gemini-3.1-flash-lite`, 500 requests/day).
+2. **Fallback 1**: `GEMINI_MODEL_2` (`gemini-3.5-flash-lite`, 500 requests/day).
+3. **Fallback 2**: `GEMMA_MODEL_1` (`gemma-4-31b-it`, 14,400 requests/day).
+4. **Fallback 3**: `GEMMA_MODEL_2` (`gemma-4-26b-a4b-it`, 14,400 requests/day).
+
+Key safeguards:
+- **Instant Failover**: `max_retries=0` configured on each model so failover occurs immediately upon 429 / quota errors without backoff stalls.
+- **Gemma Compatibility**: For Gemma models, system prompt instructions are merged directly into the human user message.
+- **Token Rate Protection**: Retrieved document context is constrained to the top 4 chunks (`docs[:4]`) to strictly observe Gemma's 16K tokens/min throughput limit.
+- **Execution Tracking**: The exact model that answers each question is logged to stdout (`[LLM] Question answered by model: ...`) and returned in the API response.
+- **Graceful Failure**: If all models fail or exhaust their daily quotas, the user receives: `"All model limits reached. Please try again later."`
+
 #### Vercel Environment Variables
 When deploying to Vercel, configure the following in **Project Settings > Environment Variables**:
-- `GEMINI_API_KEY`: Your Google Gemini API key (used for LLM question answering, mindmaps, and topic summaries).
+- `GOOGLE_API_KEY` or `GEMINI_API_KEY`: Your Google AI Studio API key.
+- `GEMINI_MODEL_1`: `gemini-3.1-flash-lite` (default).
+- `GEMINI_MODEL_2`: `gemini-3.5-flash-lite` (default).
+- `GEMMA_MODEL_1`: `gemma-4-31b-it` (default).
+- `GEMMA_MODEL_2`: `gemma-4-26b-a4b-it` (default).
 - `HF_TOKEN`: Your Hugging Face user access token (used for Hugging Face Inference API embeddings with `sentence-transformers/all-MiniLM-L6-v2`, requiring zero PyTorch or heavy dependencies in the serverless bundle).
 - `EMBEDDING_PROVIDER`: Set to `huggingface` (default) or `gemini`.
 

@@ -7,6 +7,7 @@ import asyncio
 from fastapi import FastAPI, UploadFile, File, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
+from typing import Optional
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
@@ -39,6 +40,7 @@ class QueryRequest(BaseModel):
 class QueryResponse(BaseModel):
     answer: str
     sources: list
+    model: Optional[str] = None
 
 
 @app.get("/health")
@@ -172,7 +174,7 @@ async def stats(session_id: str):
         "retrieval_mode": "Hybrid BM25 + Semantic",
         "reranking": "Cross-Encoder (ms-marco-MiniLM-L-6-v2)",
         "embedding_model": "all-MiniLM-L6-v2",
-        "llm": "Gemini 2.5 Flash",
+        "llm": "Gemini & Gemma Fallback Chain",
         "ragas_baseline": {
             "faithfulness": 0.815,
             "answer_relevancy": 0.736,

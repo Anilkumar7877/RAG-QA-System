@@ -550,7 +550,7 @@ export default function Home() {
                 </div>
                 <div className="bg-slate-850/40 rounded-xl p-3 border border-slate-800/40 flex flex-col justify-between">
                   <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">Model</p>
-                  <p className="text-xs font-bold text-amber-400 mt-2 truncate">Gemini 2.5</p>
+                  <p className="text-xs font-bold text-amber-400 mt-2 truncate">Gemini & Gemma</p>
                 </div>
               </div>
 

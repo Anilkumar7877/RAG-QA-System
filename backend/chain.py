@@ -1,59 +1,136 @@
 import os
+from typing import Dict, Any, List
 
 from dotenv import load_dotenv
 from hybrid_retriever import get_hybrid_retriever
 from langchain_chroma import Chroma
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import PromptTemplate
+from langchain_core.runnables import RunnableLambda
 from langchain_google_genai import ChatGoogleGenerativeAI
+import langchain_google_genai.chat_models as cm
 from langchain_huggingface import HuggingFaceEmbeddings
 from reranker import RerankingRetriever
 
 load_dotenv()
+
+# Monkeypatch ChatGoogleGenerativeAI to:
+# 1. Filter out parameters not accepted by GenerativeServiceClient.generate_content (e.g. max_retries on Gemma)
+# 2. Avoid tenacity exponential backoff delays when max_retries <= 0 so it fails over instantly on 429/quota errors
+if not getattr(cm, "_fallback_patched", False):
+    orig_chat = cm._chat_with_retry
+    orig_achat = getattr(cm, "_achat_with_retry", None)
+
+    def fixed_chat(generation_method=None, **kwargs):
+        max_ret = kwargs.get("max_retries", 0)
+        filtered_kwargs = {
+            k: v for k, v in kwargs.items()
+            if k in cm._allowed_params_prediction_service
+        }
+        if max_ret <= 0:
+            return generation_method(**filtered_kwargs)
+        return orig_chat(generation_method, **kwargs)
+
+    async def fixed_achat(generation_method=None, **kwargs):
+        max_ret = kwargs.get("max_retries", 0)
+        filtered_kwargs = {
+            k: v for k, v in kwargs.items()
+            if k in cm._allowed_params_prediction_service
+        }
+        if max_ret <= 0:
+            return await generation_method(**filtered_kwargs)
+        if orig_achat:
+            return await orig_achat(generation_method, **kwargs)
+        return orig_chat(generation_method, **kwargs)
+
+    cm._chat_with_retry = fixed_chat
+    if orig_achat:
+        cm._achat_with_retry = fixed_achat
+    cm._fallback_patched = True
 
 CHROMA_PATH = "./chroma_db"
 
 # Cache embedding model globally to avoid loading it on every query
 embeddings_model = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
 
-STRICT_PROMPT_TEMPLATE = """
-You are an expert, helpful assistant. Answer the question thoroughly and completely using ONLY the context provided below.
-If the answer is not in the context, say "I don't have enough information to answer that from this document."
+STRICT_SYSTEM_PROMPT = (
+    "You are an expert, helpful assistant. Answer the question thoroughly and completely using ONLY the context provided below.\n"
+    "If the answer is not in the context, say \"I don't have enough information to answer that from this document.\"\n\n"
+    "Provide a comprehensive, well-structured explanation using markdown. Feel free to use lists, bold text, and paragraphs to make the answer clear, easy to read, and detailed.\n"
+    "For every main fact or topic you describe, cite the source page(s) (e.g., \"[Page X]\" or \"(Page X)\") where the information was found in the context."
+)
 
-Provide a comprehensive, well-structured explanation using markdown. Feel free to use lists, bold text, and paragraphs to make the answer clear, easy to read, and detailed.
-For every main fact or topic you describe, cite the source page(s) (e.g., "[Page X]" or "(Page X)") where the information was found in the context.
+GENERAL_SYSTEM_PROMPT = (
+    "You are an expert, helpful assistant. Answer the question thoroughly and completely.\n"
+    "You should prioritize using the context provided below to answer the question, citing page numbers (e.g., \"[Page X]\" or \"(Page X)\") where appropriate.\n\n"
+    "If the context does not contain enough information to answer the question, you MUST answer the question using your general knowledge. "
+    "When answering from general knowledge, you MUST start your response with a brief warning wrapped in [NO_DOC_CONTEXT]...[/NO_DOC_CONTEXT] tags "
+    "explaining why the document context was insufficient (e.g., \"[NO_DOC_CONTEXT]I don't have enough information to answer that from this document. "
+    "The provided text focuses on automotive engineering and does not contain any information about X.[/NO_DOC_CONTEXT]\"). "
+    "Then, provide the general knowledge answer.\n\n"
+    "Provide a comprehensive, well-structured explanation using markdown. Feel free to use lists, bold text, and paragraphs to make the answer clear, easy to read, and detailed."
+)
 
-Context:
-{context}
+# Retain templates for backward compatibility with external modules/evaluations
+STRICT_PROMPT_TEMPLATE = STRICT_SYSTEM_PROMPT + "\n\nContext:\n{context}\n\nQuestion:\n{question}\n\nAnswer:\n"
+GENERAL_PROMPT_TEMPLATE = GENERAL_SYSTEM_PROMPT + "\n\nContext:\n{context}\n\nQuestion:\n{question}\n\nAnswer:\n"
 
-Question:
-{question}
-
-Answer:
-"""
-
-GENERAL_PROMPT_TEMPLATE = """
-You are an expert, helpful assistant. Answer the question thoroughly and completely.
-You should prioritize using the context provided below to answer the question, citing page numbers (e.g., "[Page X]" or "(Page X)") where appropriate.
-
-If the context does not contain enough information to answer the question, you MUST answer the question using your general knowledge. When answering from general knowledge, you MUST start your response with a brief warning wrapped in [NO_DOC_CONTEXT]...[/NO_DOC_CONTEXT] tags explaining why the document context was insufficient (e.g., "[NO_DOC_CONTEXT]I don't have enough information to answer that from this document. The provided text focuses on automotive engineering and does not contain any information about X.[/NO_DOC_CONTEXT]"). Then, provide the general knowledge answer.
-
-Provide a comprehensive, well-structured explanation using markdown. Feel free to use lists, bold text, and paragraphs to make the answer clear, easy to read, and detailed.
-
-Context:
-{context}
-
-Question:
-{question}
-
-Answer:
-"""
 
 def format_docs(docs):
     return "\n\n".join(
         f"[Page {doc.metadata.get('page', '?')}]: {doc.page_content}"
         for doc in docs
     )
+
+
+class FallbackChain:
+    """Wrapper around RunnableWithFallbacks that tracks the executing model."""
+    def __init__(self, chain, active_model_tracker: Dict[str, str]):
+        self.chain = chain
+        self.active_model_tracker = active_model_tracker
+
+    def invoke(self, inputs: Dict[str, Any], config=None) -> str:
+        return self.chain.invoke(inputs, config=config)
+
+    async def ainvoke(self, inputs: Dict[str, Any], config=None) -> str:
+        return await self.chain.ainvoke(inputs, config=config)
+
+
+def create_model_runnable(
+    model_name: str,
+    is_gemma: bool,
+    system_prompt: str,
+    active_model_tracker: Dict[str, str]
+):
+    api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+    llm = ChatGoogleGenerativeAI(
+        model=model_name,
+        google_api_key=api_key,
+        max_retries=0,
+        temperature=0.2,
+    )
+
+    def prepare_messages(inputs: Dict[str, Any]):
+        context_text = inputs.get("context", "")
+        question_text = inputs.get("question", "")
+        user_message_content = f"Context:\n{context_text}\n\nQuestion:\n{question_text}\n\nAnswer:"
+
+        if is_gemma:
+            # Gemma may not support system messages: merge system prompt into user message
+            return [HumanMessage(content=f"{system_prompt}\n\n{user_message_content}")]
+
+        return [
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=user_message_content)
+        ]
+
+    def record_successful_model(output: str):
+        active_model_tracker["name"] = model_name
+        print(f"[LLM] Question answered by model: {model_name}")
+        return output
+
+    return RunnableLambda(prepare_messages) | llm | StrOutputParser() | RunnableLambda(record_successful_model)
 
 
 def get_chain(session_id: str, restrict_to_pdf: bool = True):
@@ -67,27 +144,47 @@ def get_chain(session_id: str, restrict_to_pdf: bool = True):
     underlying_retriever, _ = get_hybrid_retriever(session_id, k=15)
     retriever = RerankingRetriever(underlying_retriever=underlying_retriever, top_k=6)
 
-    llm = ChatGoogleGenerativeAI(
-        model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
-        api_key=os.getenv("GEMINI_API_KEY"),
-        temperature=0.2
+    system_prompt = STRICT_SYSTEM_PROMPT if restrict_to_pdf else GENERAL_SYSTEM_PROMPT
+
+    gemini_model_1 = os.getenv("GEMINI_MODEL_1", "gemini-3.1-flash-lite")
+    gemini_model_2 = os.getenv("GEMINI_MODEL_2", "gemini-3.5-flash-lite")
+    gemma_model_1 = os.getenv("GEMMA_MODEL_1", "gemma-4-31b-it")
+    gemma_model_2 = os.getenv("GEMMA_MODEL_2", "gemma-4-26b-a4b-it")
+
+    active_model_tracker = {"name": ""}
+
+    primary_runnable = create_model_runnable(
+        model_name=gemini_model_1,
+        is_gemma=False,
+        system_prompt=system_prompt,
+        active_model_tracker=active_model_tracker
+    )
+    fallback_runnable_1 = create_model_runnable(
+        model_name=gemini_model_2,
+        is_gemma=False,
+        system_prompt=system_prompt,
+        active_model_tracker=active_model_tracker
+    )
+    fallback_runnable_2 = create_model_runnable(
+        model_name=gemma_model_1,
+        is_gemma=True,
+        system_prompt=system_prompt,
+        active_model_tracker=active_model_tracker
+    )
+    fallback_runnable_3 = create_model_runnable(
+        model_name=gemma_model_2,
+        is_gemma=True,
+        system_prompt=system_prompt,
+        active_model_tracker=active_model_tracker
     )
 
-    template = STRICT_PROMPT_TEMPLATE if restrict_to_pdf else GENERAL_PROMPT_TEMPLATE
+    fallback_chain = primary_runnable.with_fallbacks([
+        fallback_runnable_1,
+        fallback_runnable_2,
+        fallback_runnable_3
+    ])
 
-    prompt = PromptTemplate(
-        template=template,
-        input_variables=["context", "question"]
-    )
-
-    # The chain now accepts the context directly to prevent running retrieval and reranking twice
-    chain = (
-        prompt
-        | llm
-        | StrOutputParser()
-    )
-
-    return retriever, chain
+    return retriever, FallbackChain(fallback_chain, active_model_tracker)
 
 
 def ask(question: str, session_id: str, chat_history: list = [], restrict_to_pdf: bool = True) -> dict:
@@ -137,19 +234,32 @@ def ask(question: str, session_id: str, chat_history: list = [], restrict_to_pdf
     # Sort source documents chronologically by page number
     source_docs = sorted(source_docs, key=lambda d: d.metadata.get('page', 0) if isinstance(d.metadata.get('page'), int) else 0)
 
-    # Format document contexts and invoke the chain
-    context = format_docs(source_docs)
-    answer = chain.invoke({"context": context, "question": full_question})
+    # Gemma limit is 16K tokens/min: keep retrieved context to the top 4 chunks
+    context_docs = source_docs[:4]
+    context = format_docs(context_docs)
 
     sources = [
         {
             "page": doc.metadata.get("page", "?"),
             "source": os.path.basename(doc.metadata.get("source", "unknown"))
         }
-        for doc in source_docs
+        for doc in context_docs
     ]
+
+    try:
+        answer = chain.invoke({"context": context, "question": full_question})
+        active_tracker = getattr(chain, "active_model_tracker", {})
+        answered_model_name = active_tracker.get("name", "unknown")
+    except Exception as e:
+        print(f"All fallback models failed: {e}")
+        return {
+            "answer": "All model limits reached. Please try again later.",
+            "sources": sources,
+            "model": "none"
+        }
 
     return {
         "answer": answer,
-        "sources": sources
+        "sources": sources,
+        "model": answered_model_name
     }
