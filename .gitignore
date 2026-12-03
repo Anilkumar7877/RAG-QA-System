@@ -9,7 +9,7 @@ __pycache__/
 !.env.example
 
 # ChromaDB (vector store — too large, regenerate locally)
-backend/chroma_db/
+chroma_db/
 
 # HuggingFace model cache
 *.cache

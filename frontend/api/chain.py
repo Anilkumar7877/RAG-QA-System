@@ -1,4 +1,6 @@
 import os
+import time
+import threading
 from typing import Dict, Any, List
 
 from dotenv import load_dotenv
@@ -17,7 +19,6 @@ from embeddings import get_embeddings_model
 load_dotenv()
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
-load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", "backend", ".env"))
 
 # Monkeypatch ChatGoogleGenerativeAI to:
 # 1. Filter out parameters not accepted by GenerativeServiceClient.generate_content (e.g. max_retries on Gemma)
@@ -104,6 +105,12 @@ class FallbackChain:
         return await self.chain.ainvoke(inputs, config=config)
 
 
+# Cooldown tracker to avoid repeatedly waiting on stalled/rate-limited models
+_MODEL_COOLDOWN_UNTIL: Dict[str, float] = {}
+MODEL_COOLDOWN_SECONDS = 600
+LLM_REQUEST_TIMEOUT_SECONDS = 15
+
+
 def create_model_runnable(
     model_name: str,
     is_gemma: bool,
@@ -115,6 +122,7 @@ def create_model_runnable(
         model=model_name,
         google_api_key=api_key,
         max_retries=0,
+        timeout=LLM_REQUEST_TIMEOUT_SECONDS,
         temperature=0.2,
     )
 
@@ -132,12 +140,45 @@ def create_model_runnable(
             HumanMessage(content=user_message_content)
         ]
 
+    def invoke_model_with_cooldown(messages):
+        result_box: Dict[str, Any] = {}
+        error_box: Dict[str, BaseException] = {}
+
+        def _worker():
+            try:
+                result_box["value"] = llm.invoke(messages)
+            except BaseException as exc:
+                error_box["error"] = exc
+
+        worker_thread = threading.Thread(target=_worker, daemon=True)
+        worker_thread.start()
+        worker_thread.join(timeout=LLM_REQUEST_TIMEOUT_SECONDS)
+
+        if worker_thread.is_alive():
+            _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + MODEL_COOLDOWN_SECONDS
+            print(f"[LLM] Model {model_name} timed out after {LLM_REQUEST_TIMEOUT_SECONDS}s, failing over...", flush=True)
+            raise TimeoutError(f"Model {model_name} timed out")
+
+        if "error" in error_box:
+            err = error_box["error"]
+            _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + MODEL_COOLDOWN_SECONDS
+            print(f"[LLM] Model {model_name} failed ({type(err).__name__}), failing over...", flush=True)
+            raise err
+
+        return result_box["value"]
+
     def record_successful_model(output: str):
+        _MODEL_COOLDOWN_UNTIL.pop(model_name, None)
         active_model_tracker["name"] = model_name
-        print(f"[LLM] Question answered by model: {model_name}")
+        print(f"[LLM] Question answered by model: {model_name}", flush=True)
         return output
 
-    return RunnableLambda(prepare_messages) | llm | StrOutputParser() | RunnableLambda(record_successful_model)
+    return (
+        RunnableLambda(prepare_messages)
+        | RunnableLambda(invoke_model_with_cooldown)
+        | StrOutputParser()
+        | RunnableLambda(record_successful_model)
+    )
 
 
 def get_chain(session_id: str, restrict_to_pdf: bool = True):
@@ -153,43 +194,31 @@ def get_chain(session_id: str, restrict_to_pdf: bool = True):
 
     system_prompt = STRICT_SYSTEM_PROMPT if restrict_to_pdf else GENERAL_SYSTEM_PROMPT
 
-    gemini_model_1 = os.getenv("GEMINI_MODEL_1", "gemini-3.1-flash-lite")
-    gemini_model_2 = os.getenv("GEMINI_MODEL_2", "gemini-3.5-flash-lite")
-    gemma_model_1 = os.getenv("GEMMA_MODEL_1", "gemma-4-31b-it")
-    gemma_model_2 = os.getenv("GEMMA_MODEL_2", "gemma-4-26b-a4b-it")
+    configured_models = [
+        (os.getenv("GEMINI_MODEL_1", "gemini-3.1-flash-lite"), False),
+        (os.getenv("GEMINI_MODEL_2", "gemini-3.5-flash-lite"), False),
+        (os.getenv("GEMMA_MODEL_1", "gemma-4-31b-it"), True),
+        (os.getenv("GEMMA_MODEL_2", "gemma-4-26b-a4b-it"), True),
+    ]
+
+    # Put currently healthy models first; keep any cooled-down models at the end as last-resort fallbacks
+    now = time.time()
+    healthy_models = [m for m in configured_models if _MODEL_COOLDOWN_UNTIL.get(m[0], 0) <= now]
+    cooled_models = [m for m in configured_models if _MODEL_COOLDOWN_UNTIL.get(m[0], 0) > now]
+    ordered_models = healthy_models + cooled_models
 
     active_model_tracker = {"name": ""}
+    runnables = [
+        create_model_runnable(
+            model_name=model_name,
+            is_gemma=is_gemma,
+            system_prompt=system_prompt,
+            active_model_tracker=active_model_tracker,
+        )
+        for model_name, is_gemma in ordered_models
+    ]
 
-    primary_runnable = create_model_runnable(
-        model_name=gemini_model_1,
-        is_gemma=False,
-        system_prompt=system_prompt,
-        active_model_tracker=active_model_tracker
-    )
-    fallback_runnable_1 = create_model_runnable(
-        model_name=gemini_model_2,
-        is_gemma=False,
-        system_prompt=system_prompt,
-        active_model_tracker=active_model_tracker
-    )
-    fallback_runnable_2 = create_model_runnable(
-        model_name=gemma_model_1,
-        is_gemma=True,
-        system_prompt=system_prompt,
-        active_model_tracker=active_model_tracker
-    )
-    fallback_runnable_3 = create_model_runnable(
-        model_name=gemma_model_2,
-        is_gemma=True,
-        system_prompt=system_prompt,
-        active_model_tracker=active_model_tracker
-    )
-
-    fallback_chain = primary_runnable.with_fallbacks([
-        fallback_runnable_1,
-        fallback_runnable_2,
-        fallback_runnable_3
-    ])
+    fallback_chain = runnables[0].with_fallbacks(runnables[1:])
 
     return retriever, FallbackChain(fallback_chain, active_model_tracker)
 

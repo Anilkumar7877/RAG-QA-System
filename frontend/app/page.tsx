@@ -531,9 +531,10 @@ export default function Home() {
       await executeFinalize();
     } catch (err: any) {
       if (isCancelledRef.current) return;
-      console.error("[Ingestion Error]", err);
+      const friendlyMessage = formatErrorMessage(err);
+      console.warn("[Ingestion Warning]", friendlyMessage);
       setUploading(false);
-      setIngestError(formatErrorMessage(err));
+      setIngestError(friendlyMessage);
     }
   }
 
@@ -563,9 +564,10 @@ export default function Home() {
       }
     } catch (err: any) {
       if (isCancelledRef.current) return;
-      console.error("[Retry Ingestion Error]", err);
+      const friendlyMessage = formatErrorMessage(err);
+      console.warn("[Retry Ingestion Warning]", friendlyMessage);
       setUploading(false);
-      setIngestError(formatErrorMessage(err));
+      setIngestError(friendlyMessage);
     }
   }
 

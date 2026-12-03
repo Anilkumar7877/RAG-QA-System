@@ -2,6 +2,7 @@ import os
 import json
 import urllib.request
 import urllib.error
+import urllib.parse
 from typing import Dict, Any, Optional
 
 IS_VERCEL = os.getenv("VERCEL") is not None
@@ -116,7 +117,8 @@ def download_storage_file(storage_path: str, storage_type: str, local_dest: str)
     if storage_type == "supabase":
         cfg = get_supabase_config()
         bucket = cfg["bucket"]
-        download_url = f"{cfg['url']}/storage/v1/object/authenticated/{bucket}/{storage_path}"
+        encoded_path = urllib.parse.quote(storage_path, safe="/")
+        download_url = f"{cfg['url']}/storage/v1/object/authenticated/{bucket}/{encoded_path}"
         req = urllib.request.Request(
             download_url,
             headers={
@@ -130,7 +132,7 @@ def download_storage_file(storage_path: str, storage_type: str, local_dest: str)
                     out_f.write(resp.read())
             return local_dest
         except Exception as e:
-            public_url = f"{cfg['url']}/storage/v1/object/{bucket}/{storage_path}"
+            public_url = f"{cfg['url']}/storage/v1/object/{bucket}/{encoded_path}"
             pub_req = urllib.request.Request(
                 public_url,
                 headers={"apikey": cfg["key"]}
@@ -141,7 +143,7 @@ def download_storage_file(storage_path: str, storage_type: str, local_dest: str)
             return local_dest
 
     if os.path.exists(storage_path):
-        if storage_path != local_dest:
+        if os.path.abspath(storage_path) != os.path.abspath(local_dest):
             import shutil
             shutil.copyfile(storage_path, local_dest)
         return local_dest

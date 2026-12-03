@@ -150,7 +150,9 @@ async def parse_and_chunk(request: ParseChunkRequest):
             raise HTTPException(status_code=400, detail="PDF too large. Max 200 pages / 25 MB.")
         raise HTTPException(status_code=422, detail=error_msg)
     except Exception as e:
-        print(f"[Parse & Chunk Error] Failed processing {request.filename}: {e}")
+        import traceback
+        traceback.print_exc()
+        print(f"[Parse & Chunk Error] Failed processing {request.filename} (storage_type={request.storage_type}): {e}")
         raise HTTPException(status_code=500, detail="Failed to parse document. Please try again.")
 
 

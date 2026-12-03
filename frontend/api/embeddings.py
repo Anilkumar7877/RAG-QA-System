@@ -7,7 +7,6 @@ from langchain_core.embeddings import Embeddings
 load_dotenv()
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
-load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", "backend", ".env"))
 
 DEFAULT_PROVIDER = "gemini"
 HUGGINGFACE_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
