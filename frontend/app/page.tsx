@@ -909,7 +909,7 @@ export default function Home() {
       <div className="absolute top-1/4 left-1/4 -translate-x-1/2 -translate-y-1/2 w-96 h-96 rounded-full bg-blue-500/10 blur-[100px] pointer-events-none" />
       <div className="absolute bottom-1/4 right-1/4 translate-x-1/2 translate-y-1/2 w-96 h-96 rounded-full bg-purple-500/10 blur-[100px] pointer-events-none" />
 
-      <div className="w-full max-w-3xl flex flex-col items-center text-center z-10 select-none">
+      <div className="w-full max-w-3xl flex flex-col items-center text-center z-10">
         <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight text-white">
           RAG Document Q&A
         </h1>
