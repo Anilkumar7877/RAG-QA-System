@@ -23,34 +23,36 @@ load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", "backend", ".env
 # 1. Filter out parameters not accepted by GenerativeServiceClient.generate_content (e.g. max_retries on Gemma)
 # 2. Avoid tenacity exponential backoff delays when max_retries <= 0 so it fails over instantly on 429/quota errors
 if not getattr(cm, "_fallback_patched", False):
-    orig_chat = cm._chat_with_retry
+    orig_chat = getattr(cm, "_chat_with_retry", None)
     orig_achat = getattr(cm, "_achat_with_retry", None)
+    allowed_params = getattr(cm, "_allowed_params_prediction_service", None)
 
-    def fixed_chat(generation_method=None, **kwargs):
-        max_ret = kwargs.get("max_retries", 0)
-        filtered_kwargs = {
-            k: v for k, v in kwargs.items()
-            if k in cm._allowed_params_prediction_service
-        }
-        if max_ret <= 0:
-            return generation_method(**filtered_kwargs)
-        return orig_chat(generation_method, **kwargs)
+    if orig_chat is not None and allowed_params is not None:
+        def fixed_chat(generation_method=None, **kwargs):
+            max_ret = kwargs.get("max_retries", 0)
+            filtered_kwargs = {
+                k: v for k, v in kwargs.items()
+                if k in allowed_params
+            }
+            if max_ret <= 0:
+                return generation_method(**filtered_kwargs)
+            return orig_chat(generation_method, **kwargs)
 
-    async def fixed_achat(generation_method=None, **kwargs):
-        max_ret = kwargs.get("max_retries", 0)
-        filtered_kwargs = {
-            k: v for k, v in kwargs.items()
-            if k in cm._allowed_params_prediction_service
-        }
-        if max_ret <= 0:
-            return await generation_method(**filtered_kwargs)
+        async def fixed_achat(generation_method=None, **kwargs):
+            max_ret = kwargs.get("max_retries", 0)
+            filtered_kwargs = {
+                k: v for k, v in kwargs.items()
+                if k in allowed_params
+            }
+            if max_ret <= 0:
+                return await generation_method(**filtered_kwargs)
+            if orig_achat:
+                return await orig_achat(generation_method, **kwargs)
+            return orig_chat(generation_method, **kwargs)
+
+        cm._chat_with_retry = fixed_chat
         if orig_achat:
-            return await orig_achat(generation_method, **kwargs)
-        return orig_chat(generation_method, **kwargs)
-
-    cm._chat_with_retry = fixed_chat
-    if orig_achat:
-        cm._achat_with_retry = fixed_achat
+            cm._achat_with_retry = fixed_achat
     cm._fallback_patched = True
 
 IS_VERCEL = os.getenv("VERCEL") is not None
