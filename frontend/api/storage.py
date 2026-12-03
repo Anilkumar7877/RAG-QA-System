@@ -151,13 +151,20 @@ def download_storage_file(storage_path: str, storage_type: str, local_dest: str)
 
 
 def find_session_pdf_in_supabase(session_id: str) -> Optional[str]:
-    """Return the Supabase storage path for the first PDF stored under `session_id/`, if any."""
+    """Return the Supabase storage path for the first PDF stored under `session_id`, if any."""
     cfg = get_supabase_config()
     if not (cfg["url"] and cfg["key"]):
+        print(f"[Supabase Storage] Not configured; cannot look up session {session_id}")
         return None
     bucket = cfg["bucket"]
     list_url = f"{cfg['url']}/storage/v1/object/list/{bucket}"
-    payload = json.dumps({"prefix": f"{session_id}/", "limit": 5}).encode("utf-8")
+    clean_prefix = session_id.strip("/")
+    payload = json.dumps({
+        "prefix": clean_prefix,
+        "limit": 10,
+        "offset": 0,
+        "sortBy": {"column": "name", "order": "asc"},
+    }).encode("utf-8")
     req = urllib.request.Request(
         list_url,
         data=payload,
@@ -171,10 +178,13 @@ def find_session_pdf_in_supabase(session_id: str) -> Optional[str]:
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             items = json.loads(resp.read().decode("utf-8"))
+            print(f"[Supabase Storage] Listed {len(items)} items for prefix '{clean_prefix}'")
             for item in items:
-                name = item.get("name", "")
+                name = (item.get("name") or "").lstrip("/")
                 if name and name.lower().endswith(".pdf"):
-                    return f"{session_id}/{name}"
+                    if name.startswith(f"{clean_prefix}/"):
+                        return name
+                    return f"{clean_prefix}/{name}"
     except Exception as e:
         print(f"[Supabase Storage] Failed listing objects for {session_id}: {e}")
     return None

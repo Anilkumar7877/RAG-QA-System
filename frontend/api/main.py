@@ -367,15 +367,32 @@ async def get_document(filename: str, session_id: Optional[str] = Query(None)):
     raise HTTPException(status_code=404, detail="File not found")
 
 
+def _extract_preview_from_pdf(pdf_path: str, limit: int = 20):
+    """Extract up to `limit` non-empty page previews from a PDF file."""
+    import fitz
+
+    doc = fitz.open(pdf_path)
+    docs, metas = [], []
+    try:
+        for page_idx in range(min(len(doc), limit)):
+            text = (doc[page_idx].get_text() or "").strip()
+            if text:
+                docs.append(text[:1500])
+                metas.append({"page": page_idx})
+    finally:
+        doc.close()
+    return docs, metas
+
+
 def _get_session_preview_chunks(session_id: str, limit: int = 20):
     """Load up to `limit` document texts + metadata for mind map / summary generation.
 
-    Falls back from ChromaDB -> SQLite chunk store -> Supabase Storage PDF extraction
+    Falls back from ChromaDB -> SQLite chunk store -> local PDF -> Supabase Storage PDF
     so serverless cold starts can still render Mind Map and Summary Cards.
     """
+    import glob
     import chromadb
     import sqlite3
-    import fitz
 
     client = chromadb.PersistentClient(path=CHROMA_PATH)
     try:
@@ -402,20 +419,22 @@ def _get_session_preview_chunks(session_id: str, limit: int = 20):
         except Exception as e:
             print(f"[Session Chunks SQLite Error] {session_id}: {e}")
 
-    # Fallback 2: download PDF from Supabase Storage if present (handles serverless cold start)
+    # Fallback 2: PDF already in UPLOAD_DIR
+    for local_pdf in glob.glob(os.path.join(UPLOAD_DIR, f"{session_id}_*.pdf")):
+        try:
+            docs, metas = _extract_preview_from_pdf(local_pdf, limit)
+            if docs:
+                return docs, metas
+        except Exception as e:
+            print(f"[Session Local PDF Error] {session_id}: {e}")
+
+    # Fallback 3: download PDF from Supabase Storage if present (handles serverless cold start)
     storage_path = find_session_pdf_in_supabase(session_id)
     if storage_path:
         local_pdf = os.path.join(UPLOAD_DIR, f"{session_id}_{os.path.basename(storage_path)}")
         try:
             download_storage_file(storage_path, "supabase", local_pdf)
-            doc = fitz.open(local_pdf)
-            docs, metas = [], []
-            for page_idx in range(min(len(doc), limit)):
-                text = (doc[page_idx].get_text() or "").strip()
-                if text:
-                    docs.append(text[:1500])
-                    metas.append({"page": page_idx})
-            doc.close()
+            docs, metas = _extract_preview_from_pdf(local_pdf, limit)
             if docs:
                 return docs, metas
         except Exception as e:
