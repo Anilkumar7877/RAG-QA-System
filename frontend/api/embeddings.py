@@ -103,7 +103,7 @@ def get_embeddings_model(provider: Optional[str] = None) -> Embeddings:
 
     if selected_provider == "gemini":
         from langchain_google_genai import GoogleGenerativeAIEmbeddings
-        api_key = os.getenv("GEMINI_API_KEY") or "DUMMY_KEY_FOR_INIT"
+        api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or "DUMMY_KEY_FOR_INIT"
         return GoogleGenerativeAIEmbeddings(
             model=GEMINI_MODEL,
             google_api_key=api_key

@@ -20,7 +20,6 @@ from embeddings import (
     get_embedding_limit_message,
     EmbeddingLimitException,
     EMBEDDING_LIMIT_MESSAGE,
-    GEMINI_LIMIT_MESSAGE,
 )
 from storage import download_storage_file, MAX_FILE_SIZE_BYTES
 from chunk_store import (
