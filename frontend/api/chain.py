@@ -1,7 +1,7 @@
 import os
 import time
 import threading
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Tuple
 
 from dotenv import load_dotenv
 from langchain_chroma import Chroma
@@ -115,18 +115,29 @@ def create_model_runnable(
     model_name: str,
     is_gemma: bool,
     system_prompt: str,
-    active_model_tracker: Dict[str, str]
+    active_model_tracker: Dict[str, str],
+    request_timeout: int = LLM_REQUEST_TIMEOUT_SECONDS,
 ):
     api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
     llm = ChatGoogleGenerativeAI(
         model=model_name,
         google_api_key=api_key,
         max_retries=0,
-        timeout=LLM_REQUEST_TIMEOUT_SECONDS,
+        timeout=30,
         temperature=0.2,
     )
 
     def prepare_messages(inputs: Dict[str, Any]):
+        if "prompt" in inputs:
+            prompt_text = inputs["prompt"]
+            if is_gemma or not system_prompt:
+                combined = f"{system_prompt}\n\n{prompt_text}" if system_prompt else prompt_text
+                return [HumanMessage(content=combined)]
+            return [
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=prompt_text),
+            ]
+
         context_text = inputs.get("context", "")
         question_text = inputs.get("question", "")
         user_message_content = f"Context:\n{context_text}\n\nQuestion:\n{question_text}\n\nAnswer:"
@@ -152,11 +163,11 @@ def create_model_runnable(
 
         worker_thread = threading.Thread(target=_worker, daemon=True)
         worker_thread.start()
-        worker_thread.join(timeout=LLM_REQUEST_TIMEOUT_SECONDS)
+        worker_thread.join(timeout=request_timeout)
 
         if worker_thread.is_alive():
             _MODEL_COOLDOWN_UNTIL[model_name] = time.time() + MODEL_COOLDOWN_SECONDS
-            print(f"[LLM] Model {model_name} timed out after {LLM_REQUEST_TIMEOUT_SECONDS}s, failing over...", flush=True)
+            print(f"[LLM] Model {model_name} timed out after {request_timeout}s, failing over...", flush=True)
             raise TimeoutError(f"Model {model_name} timed out")
 
         if "error" in error_box:
@@ -181,27 +192,19 @@ def create_model_runnable(
     )
 
 
-def get_chain(session_id: str, restrict_to_pdf: bool = True):
-    vectorstore = Chroma(
-        persist_directory=CHROMA_PATH,
-        embedding_function=embeddings_model,
-        collection_name=session_id  # ONLY this session's chunks
-    )
-
-    # Use hybrid with a larger k (e.g. 15) for reranking candidates
-    underlying_retriever, _ = get_hybrid_retriever(session_id, k=15)
-    retriever = RerankingRetriever(underlying_retriever=underlying_retriever, top_k=6)
-
-    system_prompt = STRICT_SYSTEM_PROMPT if restrict_to_pdf else GENERAL_SYSTEM_PROMPT
-
-    configured_models = [
+def _build_fallback_chain(
+    system_prompt: str = "",
+    temperature: float = 0.2,
+    request_timeout: int = LLM_REQUEST_TIMEOUT_SECONDS,
+) -> FallbackChain:
+    """Build the ordered Gemini/Gemma fallback chain, placing cooled-down models last."""
+    configured_models: List[Tuple[str, bool]] = [
         (os.getenv("GEMINI_MODEL_1", "gemini-3.1-flash-lite"), False),
         (os.getenv("GEMINI_MODEL_2", "gemini-3.5-flash-lite"), False),
         (os.getenv("GEMMA_MODEL_1", "gemma-4-31b-it"), True),
         (os.getenv("GEMMA_MODEL_2", "gemma-4-26b-a4b-it"), True),
     ]
 
-    # Put currently healthy models first; keep any cooled-down models at the end as last-resort fallbacks
     now = time.time()
     healthy_models = [m for m in configured_models if _MODEL_COOLDOWN_UNTIL.get(m[0], 0) <= now]
     cooled_models = [m for m in configured_models if _MODEL_COOLDOWN_UNTIL.get(m[0], 0) > now]
@@ -214,13 +217,36 @@ def get_chain(session_id: str, restrict_to_pdf: bool = True):
             is_gemma=is_gemma,
             system_prompt=system_prompt,
             active_model_tracker=active_model_tracker,
+            request_timeout=request_timeout,
         )
         for model_name, is_gemma in ordered_models
     ]
 
     fallback_chain = runnables[0].with_fallbacks(runnables[1:])
+    return FallbackChain(fallback_chain, active_model_tracker)
 
-    return retriever, FallbackChain(fallback_chain, active_model_tracker)
+
+def generate_text_with_fallback(prompt: str) -> str:
+    """Invoke a standalone text generation prompt using the Gemini/Gemma fallback chain."""
+    chain = _build_fallback_chain(system_prompt="", request_timeout=25)
+    return chain.invoke({"prompt": prompt})
+
+
+def get_chain(session_id: str, restrict_to_pdf: bool = True):
+    vectorstore = Chroma(
+        persist_directory=CHROMA_PATH,
+        embedding_function=embeddings_model,
+        collection_name=session_id  # ONLY this session's chunks
+    )
+
+    # Use hybrid with a larger k (e.g. 15) for reranking candidates
+    underlying_retriever, _ = get_hybrid_retriever(session_id, k=15)
+    retriever = RerankingRetriever(underlying_retriever=underlying_retriever, top_k=6)
+
+    system_prompt = STRICT_SYSTEM_PROMPT if restrict_to_pdf else GENERAL_SYSTEM_PROMPT
+    fallback_chain = _build_fallback_chain(system_prompt=system_prompt)
+
+    return retriever, fallback_chain
 
 
 def ask(question: str, session_id: str, chat_history: list = [], restrict_to_pdf: bool = True) -> dict:

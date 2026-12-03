@@ -39,9 +39,10 @@ export default function SummaryPage() {
         setLoading(false);
       })
       .catch((err) => {
-        console.error("Failed to fetch summary cards", err);
+        console.warn("Failed to fetch summary cards:", err?.response?.data?.detail || err?.message);
         setError(
-          "Failed to generate summary cards. The LLM response could be malformed, or the session might have expired."
+          err?.response?.data?.detail ||
+            "Failed to generate summary cards. The LLM response could be malformed, or the session might have expired."
         );
         setLoading(false);
       });

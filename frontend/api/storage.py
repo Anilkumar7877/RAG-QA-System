@@ -148,3 +148,33 @@ def download_storage_file(storage_path: str, storage_type: str, local_dest: str)
             shutil.copyfile(storage_path, local_dest)
         return local_dest
     raise FileNotFoundError(f"Storage file not found at: {storage_path}")
+
+
+def find_session_pdf_in_supabase(session_id: str) -> Optional[str]:
+    """Return the Supabase storage path for the first PDF stored under `session_id/`, if any."""
+    cfg = get_supabase_config()
+    if not (cfg["url"] and cfg["key"]):
+        return None
+    bucket = cfg["bucket"]
+    list_url = f"{cfg['url']}/storage/v1/object/list/{bucket}"
+    payload = json.dumps({"prefix": f"{session_id}/", "limit": 5}).encode("utf-8")
+    req = urllib.request.Request(
+        list_url,
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {cfg['key']}",
+            "apikey": cfg["key"],
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            items = json.loads(resp.read().decode("utf-8"))
+            for item in items:
+                name = item.get("name", "")
+                if name and name.lower().endswith(".pdf"):
+                    return f"{session_id}/{name}"
+    except Exception as e:
+        print(f"[Supabase Storage] Failed listing objects for {session_id}: {e}")
+    return None

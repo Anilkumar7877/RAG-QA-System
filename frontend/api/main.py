@@ -19,12 +19,18 @@ from ingest import (
     EMBEDDING_LIMIT_MESSAGE,
     is_embedding_limit_error
 )
-from storage import create_signed_upload_url, download_storage_file, is_supabase_configured, MAX_FILE_SIZE_BYTES
+from storage import (
+    create_signed_upload_url,
+    download_storage_file,
+    find_session_pdf_in_supabase,
+    is_supabase_configured,
+    MAX_FILE_SIZE_BYTES,
+)
 from embeddings import (
     get_embedding_provider,
     get_embedding_model_name
 )
-from chain import ask
+from chain import ask, generate_text_with_fallback
 
 load_dotenv()
 
@@ -361,6 +367,76 @@ async def get_document(filename: str, session_id: Optional[str] = Query(None)):
     raise HTTPException(status_code=404, detail="File not found")
 
 
+def _get_session_preview_chunks(session_id: str, limit: int = 20):
+    """Load up to `limit` document texts + metadata for mind map / summary generation.
+
+    Falls back from ChromaDB -> SQLite chunk store -> Supabase Storage PDF extraction
+    so serverless cold starts can still render Mind Map and Summary Cards.
+    """
+    import chromadb
+    import sqlite3
+    import fitz
+
+    client = chromadb.PersistentClient(path=CHROMA_PATH)
+    try:
+        collection = client.get_collection(session_id)
+        data = collection.get(limit=limit)
+        docs = data.get("documents") or []
+        metas = data.get("metadatas") or [{} for _ in docs]
+        if docs:
+            return docs, metas
+    except Exception:
+        pass
+
+    # Fallback 1: chunks_store.sqlite3
+    chunks_db = os.path.join(CHROMA_PATH, "chunks_store.sqlite3")
+    if os.path.exists(chunks_db):
+        try:
+            with sqlite3.connect(chunks_db) as conn:
+                rows = conn.execute(
+                    "SELECT content, page FROM document_chunks WHERE session_id = ? ORDER BY chunk_index ASC LIMIT ?",
+                    (session_id, limit),
+                ).fetchall()
+                if rows:
+                    return [r[0] for r in rows], [{"page": r[1]} for r in rows]
+        except Exception as e:
+            print(f"[Session Chunks SQLite Error] {session_id}: {e}")
+
+    # Fallback 2: download PDF from Supabase Storage if present (handles serverless cold start)
+    storage_path = find_session_pdf_in_supabase(session_id)
+    if storage_path:
+        local_pdf = os.path.join(UPLOAD_DIR, f"{session_id}_{os.path.basename(storage_path)}")
+        try:
+            download_storage_file(storage_path, "supabase", local_pdf)
+            doc = fitz.open(local_pdf)
+            docs, metas = [], []
+            for page_idx in range(min(len(doc), limit)):
+                text = (doc[page_idx].get_text() or "").strip()
+                if text:
+                    docs.append(text[:1500])
+                    metas.append({"page": page_idx})
+            doc.close()
+            if docs:
+                return docs, metas
+        except Exception as e:
+            print(f"[Session Supabase PDF Error] {session_id}: {e}")
+
+    raise HTTPException(status_code=404, detail="Session not found. Please re-upload your PDF.")
+
+
+def _parse_json_from_llm(response_text: str) -> dict:
+    """Extract and parse a JSON object from an LLM text response."""
+    clean = response_text.strip()
+    match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", clean)
+    if match:
+        clean = match.group(1).strip()
+    else:
+        match = re.search(r"(\{[\s\S]*\})", clean)
+        if match:
+            clean = match.group(1).strip()
+    return json.loads(clean)
+
+
 @app.get("/api/mindmap/{session_id}")
 @app.get("/mindmap/{session_id}")
 async def mindmap(session_id: str):
@@ -373,23 +449,8 @@ async def mindmap(session_id: str):
         except Exception as e:
             print("Cache read error:", e)
 
-    import chromadb
-    from langchain_google_genai import ChatGoogleGenerativeAI
-
-    # Get all chunks from this session
-    client = chromadb.PersistentClient(path=CHROMA_PATH)
-    try:
-        collection = client.get_collection(session_id)
-        data = collection.get(limit=20)  # first 20 chunks enough for topics
-        chunks_text = "\n\n".join(data["documents"])
-    except Exception as e:
-        raise HTTPException(status_code=404, detail="Session not found")
-
-    llm = ChatGoogleGenerativeAI(
-        model="gemini-2.5-flash",
-        api_key=os.getenv("GEMINI_API_KEY"),
-        temperature=0.3
-    )
+    docs, _ = _get_session_preview_chunks(session_id, limit=20)
+    chunks_text = "\n\n".join(docs)
 
     prompt = f"""Analyze the following document content and extract a knowledge graph.
 Return ONLY a valid JSON object with this exact structure, no markdown, no explanation:
@@ -418,26 +479,16 @@ Document content:
 """
 
     try:
-        response = llm.invoke(prompt).content
+        response = generate_text_with_fallback(prompt)
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         if is_embedding_limit_error(e):
-            raise HTTPException(status_code=429, detail=EMBEDDING_LIMIT_MESSAGE)
+            raise HTTPException(status_code=429, detail="All model limits reached. Please try again later.")
         raise HTTPException(status_code=500, detail="Failed to generate mind map")
 
-    # Clean response — robustly extract JSON block if present
-    clean = response.strip()
-    match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", clean)
-    if match:
-        clean = match.group(1).strip()
-    else:
-        # Fallback to outer-most curly braces
-        match = re.search(r"(\{[\s\S]*\})", clean)
-        if match:
-            clean = match.group(1).strip()
-
     try:
-        graph = json.loads(clean)
-        # Cache the generated mind map
+        graph = _parse_json_from_llm(response)
         with open(cache_path, "w", encoding="utf-8") as f:
             json.dump(graph, f, ensure_ascii=False)
     except json.JSONDecodeError:
@@ -458,30 +509,14 @@ async def summary(session_id: str):
         except Exception as e:
             print("Cache read error:", e)
 
-    import chromadb
-    from langchain_google_genai import ChatGoogleGenerativeAI
+    docs, metas = _get_session_preview_chunks(session_id, limit=20)
+    formatted_chunks = []
+    for idx, doc_text in enumerate(docs):
+        page = metas[idx].get("page", "?") if metas and idx < len(metas) else "?"
+        display_page = page + 1 if isinstance(page, int) else page
+        formatted_chunks.append(f"[Page {display_page}]: {doc_text}")
 
-    # Get all chunks from this session
-    client = chromadb.PersistentClient(path=CHROMA_PATH)
-    try:
-        collection = client.get_collection(session_id)
-        data = collection.get(limit=20)  # first 20 chunks enough for core topics
-
-        formatted_chunks = []
-        for idx, doc_text in enumerate(data["documents"]):
-            page = data["metadatas"][idx].get("page", "?") if data["metadatas"] else "?"
-            display_page = page + 1 if isinstance(page, int) else page
-            formatted_chunks.append(f"[Page {display_page}]: {doc_text}")
-
-        chunks_text = "\n\n".join(formatted_chunks)
-    except Exception as e:
-        raise HTTPException(status_code=404, detail="Session not found")
-
-    llm = ChatGoogleGenerativeAI(
-        model="gemini-2.5-flash",
-        api_key=os.getenv("GEMINI_API_KEY"),
-        temperature=0.3
-    )
+    chunks_text = "\n\n".join(formatted_chunks)
 
     prompt = f"""Analyze the following document content and extract a list of 4 to 6 major topics.
 For each topic, provide a highly concise summary (1-2 sentences maximum, under 30 words) and 2 to 3 brief key points (takeaways under 15 words each).
@@ -507,23 +542,16 @@ Document content:
 """
 
     try:
-        response = llm.invoke(prompt).content
+        response = generate_text_with_fallback(prompt)
     except Exception as e:
+        import traceback
+        traceback.print_exc()
         if is_embedding_limit_error(e):
-            raise HTTPException(status_code=429, detail=EMBEDDING_LIMIT_MESSAGE)
+            raise HTTPException(status_code=429, detail="All model limits reached. Please try again later.")
         raise HTTPException(status_code=500, detail="Failed to generate document summary")
 
-    clean = response.strip()
-    match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", clean)
-    if match:
-        clean = match.group(1).strip()
-    else:
-        match = re.search(r"(\{[\s\S]*\})", clean)
-        if match:
-            clean = match.group(1).strip()
-
     try:
-        result = json.loads(clean)
+        result = _parse_json_from_llm(response)
         with open(cache_path, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False)
     except json.JSONDecodeError:

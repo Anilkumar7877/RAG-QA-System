@@ -28,9 +28,10 @@ export default function MindMapPage() {
         setLoading(false);
       })
       .catch((err) => {
-        console.error("Failed to fetch mindmap", err);
+        console.warn("Failed to fetch mindmap:", err?.response?.data?.detail || err?.message);
         setError(
-          "Failed to generate document mind map. The LLM response could be malformed, or the session might have expired."
+          err?.response?.data?.detail ||
+            "Failed to generate document mind map. The LLM response could be malformed, or the session might have expired."
         );
         setLoading(false);
       });
