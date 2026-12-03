@@ -11,7 +11,15 @@ from typing import Optional
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
-from ingest import ingest_pdf
+from ingest import (
+    ingest_pdf,
+    parse_and_chunk_document,
+    embed_chunk_batch,
+    EmbeddingLimitException,
+    EMBEDDING_LIMIT_MESSAGE,
+    is_embedding_limit_error
+)
+from storage import create_signed_upload_url, download_storage_file, is_supabase_configured, MAX_FILE_SIZE_BYTES
 from chain import ask
 
 load_dotenv()
@@ -43,10 +51,113 @@ class QueryResponse(BaseModel):
     model: Optional[str] = None
 
 
+class UploadUrlRequest(BaseModel):
+    filename: str
+    file_size: int
+
+
+class ParseChunkRequest(BaseModel):
+    session_id: str
+    storage_path: str
+    storage_type: str
+    filename: str
+
+
+class EmbedBatchRequest(BaseModel):
+    session_id: str
+    batch_size: Optional[int] = 80
+
+
 @app.get("/health")
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.post("/upload-url")
+@app.post("/api/upload-url")
+async def get_upload_url(request: UploadUrlRequest):
+    if not request.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files are supported")
+    if request.file_size > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(status_code=400, detail="PDF too large. Max 200 pages / 25 MB.")
+
+    session_id = f"session_{uuid.uuid4().hex[:12]}"
+    try:
+        url_data = create_signed_upload_url(
+            filename=request.filename,
+            session_id=session_id,
+            file_size=request.file_size
+        )
+        return url_data
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        print(f"[Storage Error] Failed to generate upload URL: {e}")
+        raise HTTPException(status_code=500, detail="Failed to initialize upload")
+
+
+@app.post("/upload-direct")
+@app.post("/api/upload-direct")
+async def upload_direct(
+    file: UploadFile = File(...),
+    session_id: str = Query(...),
+    filename: Optional[str] = Query(None)
+):
+    target_name = filename or file.filename
+    clean_name = os.path.basename(target_name).replace(" ", "_")
+    target_path = os.path.join(UPLOAD_DIR, f"{session_id}_{clean_name}")
+    try:
+        with open(target_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+        return {
+            "status": "success",
+            "session_id": session_id,
+            "filename": clean_name,
+            "storage_path": target_path
+        }
+    except Exception as e:
+        print(f"[Upload Error] Direct upload failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to save uploaded file")
+
+
+@app.post("/ingest/parse-and-chunk")
+@app.post("/api/ingest/parse-and-chunk")
+async def parse_and_chunk(request: ParseChunkRequest):
+    try:
+        result = parse_and_chunk_document(
+            session_id=request.session_id,
+            storage_path=request.storage_path,
+            storage_type=request.storage_type,
+            filename=request.filename
+        )
+        return result
+    except ValueError as e:
+        error_msg = str(e)
+        if "too large" in error_msg.lower():
+            raise HTTPException(status_code=400, detail="PDF too large. Max 200 pages / 25 MB.")
+        raise HTTPException(status_code=422, detail=error_msg)
+    except Exception as e:
+        print(f"[Parse & Chunk Error] Failed processing {request.filename}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to parse document. Please try again.")
+
+
+@app.post("/ingest/embed-batch")
+@app.post("/api/ingest/embed-batch")
+async def embed_batch(request: EmbedBatchRequest):
+    try:
+        result = embed_chunk_batch(
+            session_id=request.session_id,
+            batch_size=request.batch_size or 80
+        )
+        return result
+    except EmbeddingLimitException:
+        raise HTTPException(status_code=429, detail=EMBEDDING_LIMIT_MESSAGE)
+    except Exception as e:
+        if is_embedding_limit_error(e):
+            raise HTTPException(status_code=429, detail=EMBEDDING_LIMIT_MESSAGE)
+        print(f"[Embed Batch Error] Session {request.session_id} error: {e}")
+        raise HTTPException(status_code=500, detail="Failed to embed document chunks")
 
 
 @app.post("/ingest")
@@ -185,11 +296,29 @@ async def stats(session_id: str):
 
 @app.get("/document/{filename}")
 @app.get("/api/document/{filename}")
-async def get_document(filename: str):
-    file_path = os.path.join(UPLOAD_DIR, filename)
-    if not os.path.exists(file_path):
-        raise HTTPException(status_code=404, detail="File not found")
-    return FileResponse(file_path, media_type="application/pdf")
+async def get_document(filename: str, session_id: Optional[str] = Query(None)):
+    clean_name = os.path.basename(filename)
+    candidates = []
+    if session_id:
+        candidates.append(os.path.join(UPLOAD_DIR, f"{session_id}_{clean_name}"))
+        candidates.append(os.path.join(UPLOAD_DIR, f"{session_id}_{clean_name.replace(' ', '_')}"))
+    candidates.append(os.path.join(UPLOAD_DIR, clean_name))
+
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return FileResponse(candidate, media_type="application/pdf")
+
+    if session_id and is_supabase_configured():
+        storage_name = clean_name.replace(" ", "_")
+        local_dest = os.path.join(UPLOAD_DIR, f"{session_id}_{storage_name}")
+        try:
+            download_storage_file(f"{session_id}/{storage_name}", "supabase", local_dest)
+            if os.path.exists(local_dest):
+                return FileResponse(local_dest, media_type="application/pdf")
+        except Exception as e:
+            print(f"[Document Fetch Error] Failed to fetch from Supabase storage: {e}")
+
+    raise HTTPException(status_code=404, detail="File not found")
 
 
 @app.get("/mindmap/{session_id}")

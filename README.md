@@ -245,7 +245,20 @@ HF_TOKEN=your_huggingface_token_here
 
 # Embedding Provider: huggingface (default) or gemini
 EMBEDDING_PROVIDER=huggingface
+
+# Supabase Storage Configuration (Direct browser uploads up to 25 MB / 200 pages)
+SUPABASE_URL=https://your-project-id.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key_here
+SUPABASE_STORAGE_BUCKET=pdfs
 ```
+
+#### Large PDF Support & Resumable Ingestion (Up to 200 Pages / 25 MB)
+To bypass Vercel's ~4.5 MB request body limit and avoid function timeouts on large documents:
+1. **Direct-to-Storage Upload**: The client gets a signed upload URL (`POST /api/upload-url`) and uploads the PDF directly from the browser to Supabase Storage via `XMLHttpRequest` with real-time `upload.onprogress` tracking (0-30%).
+2. **Server-Side Parse & Chunk**: The server reads the file directly from storage, validates limits (max 200 pages, max 25 MB), skips empty pages, extracts 1200-character chunks (150 overlap, skips <100 chars), hashes each chunk (`sha256`), and persists them in SQLite with status `pending` (`POST /api/ingest/parse-and-chunk`, 30-40%).
+3. **Resumable Batch Embedding Loop**: The frontend drives batch embedding calls in a loop (`POST /api/ingest/embed-batch`, 40-95%), embedding up to 80 chunks per call to stay well within Vercel's serverless execution limits.
+4. **Resumability & Dedup**: Chunks are hashed (`sha256`) and cached. If an upload is interrupted or the page closes, re-uploading the same file resumes immediately from the last uncompleted chunk.
+5. **Rate-Limit Safeguards**: On 429 quota exhaustion, the progress bar stops, turns red, and shows: `"Embedding limit reached. Try again in a minute."` with a **Retry** button that resumes from the exact chunk reached without re-uploading.
 
 #### LLM Fallback Chain Architecture
 To ensure high availability and resilience against 429 quota exhaustion, the app implements an automatic LLM fallback chain using LangChain's `with_fallbacks`:
@@ -270,6 +283,9 @@ When deploying to Vercel, configure the following in **Project Settings > Enviro
 - `GEMMA_MODEL_2`: `gemma-4-26b-a4b-it` (default).
 - `HF_TOKEN`: Your Hugging Face user access token (used for Hugging Face Inference API embeddings with `sentence-transformers/all-MiniLM-L6-v2`, requiring zero PyTorch or heavy dependencies in the serverless bundle).
 - `EMBEDDING_PROVIDER`: Set to `huggingface` (default) or `gemini`.
+- `SUPABASE_URL`: Your Supabase project URL (e.g., `https://xyz.supabase.co`).
+- `SUPABASE_SERVICE_ROLE_KEY`: Supabase service role key (enables signing direct client upload URLs).
+- `SUPABASE_STORAGE_BUCKET`: Storage bucket name (default: `pdfs`).
 
 ### Start Backend Server
 

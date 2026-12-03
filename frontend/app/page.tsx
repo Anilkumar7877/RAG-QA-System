@@ -234,6 +234,36 @@ export default function Home() {
   const [filename, setFilename] = useState<string>("");
   const [restrictToPdf, setRestrictToPdf] = useState<boolean>(true);
 
+  // Progress Bar & Resumable Ingestion State
+  const [progressPercent, setProgressPercent] = useState<number>(0);
+  const [stageLabel, setStageLabel] = useState<string>("");
+  const [timeRemaining, setTimeRemaining] = useState<string | null>(null);
+  const [ingestError, setIngestError] = useState<string | null>(null);
+  const [isSuccess, setIsSuccess] = useState<boolean>(false);
+
+  // Ingestion context ref for resuming and cancellation
+  const activeXhrRef = useRef<XMLHttpRequest | null>(null);
+  const isCancelledRef = useRef<boolean>(false);
+  const resumeContextRef = useRef<{
+    file: File | null;
+    sessionId: string;
+    filename: string;
+    storagePath: string;
+    storageType: string;
+    totalChunks: number;
+    completedChunks: number;
+    stage: 'idle' | 'upload' | 'parse' | 'embed' | 'done';
+  }>({
+    file: null,
+    sessionId: "",
+    filename: "",
+    storagePath: "",
+    storageType: "",
+    totalChunks: 0,
+    completedChunks: 0,
+    stage: 'idle'
+  });
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const sid = params.get("session_id");
@@ -251,144 +281,315 @@ export default function Home() {
     }
   }, []);
 
+  const formatErrorMessage = (err: any): string => {
+    const is429 =
+      err?.response?.status === 429 ||
+      err?.status === 429 ||
+      err?.message?.includes("429") ||
+      err?.message?.includes("limit reached") ||
+      err?.response?.data?.detail?.includes("limit reached") ||
+      err?.response?.data?.detail?.includes("Embedding limit reached");
+
+    if (is429) {
+      return "Embedding limit reached. Try again in a minute.";
+    }
+
+    const detail =
+      err?.response?.data?.detail ||
+      err?.response?.data?.message ||
+      err?.message ||
+      "An unexpected error occurred.";
+
+    if (
+      detail.toLowerCase().includes("too large") ||
+      detail.toLowerCase().includes("200 pages") ||
+      detail.toLowerCase().includes("25 mb")
+    ) {
+      return "PDF too large. Max 200 pages / 25 MB.";
+    }
+
+    return detail;
+  };
+
+  async function executeUpload(file: File) {
+    // 1. Get signed upload URL or fallback local url
+    const urlRes = await axios.post(`${API}/upload-url`, {
+      filename: file.name,
+      file_size: file.size,
+    });
+    const uploadData = urlRes.data;
+
+    resumeContextRef.current.sessionId = uploadData.session_id;
+    resumeContextRef.current.storagePath = uploadData.storage_path;
+    resumeContextRef.current.storageType = uploadData.storage_type;
+    resumeContextRef.current.filename = uploadData.filename;
+    resumeContextRef.current.stage = 'upload';
+
+    // 2. Upload with XMLHttpRequest to monitor upload.onprogress (0-30%)
+    await new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      activeXhrRef.current = xhr;
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          const ratio = event.loaded / event.total;
+          const pct = Math.min(30, Math.max(1, Math.round(ratio * 30)));
+          setProgressPercent(pct);
+          setStageLabel("Uploading PDF...");
+        }
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          setProgressPercent(30);
+          resolve();
+        } else {
+          try {
+            const errJson = JSON.parse(xhr.responseText);
+            reject(new Error(errJson.detail || errJson.message || `Upload failed (${xhr.status})`));
+          } catch {
+            reject(new Error(xhr.responseText || `Upload failed (${xhr.status})`));
+          }
+        }
+      };
+
+      xhr.onerror = () => reject(new Error("Network error during file upload"));
+      xhr.onabort = () => reject(new Error("Upload cancelled"));
+
+      if (uploadData.storage_type === "supabase") {
+        xhr.open(uploadData.method || "PUT", uploadData.upload_url, true);
+        xhr.setRequestHeader("Content-Type", "application/pdf");
+        xhr.send(file);
+      } else {
+        xhr.open("POST", uploadData.upload_url, true);
+        const formData = new FormData();
+        formData.append("file", file);
+        xhr.send(formData);
+      }
+    });
+  }
+
+  async function executeParseAndChunk() {
+    resumeContextRef.current.stage = 'parse';
+    setProgressPercent(35);
+    setStageLabel("Reading and splitting PDF...");
+
+    const parseRes = await axios.post(`${API}/ingest/parse-and-chunk`, {
+      session_id: resumeContextRef.current.sessionId,
+      storage_path: resumeContextRef.current.storagePath,
+      storage_type: resumeContextRef.current.storageType,
+      filename: resumeContextRef.current.filename,
+    });
+
+    const parseData = parseRes.data;
+    resumeContextRef.current.totalChunks = parseData.total_chunks;
+    resumeContextRef.current.completedChunks = parseData.completed_chunks;
+
+    return parseData;
+  }
+
+  async function executeEmbeddingLoop() {
+    resumeContextRef.current.stage = 'embed';
+    const batchTimes: number[] = [];
+
+    while (!isCancelledRef.current) {
+      const sid = resumeContextRef.current.sessionId;
+      const total = resumeContextRef.current.totalChunks;
+      const completed = resumeContextRef.current.completedChunks;
+
+      if (total > 0 && completed >= total) {
+        break;
+      }
+
+      const currentProgress = total > 0 ? Math.round(40 + (completed / total) * 55) : 40;
+      setProgressPercent(Math.min(95, currentProgress));
+      setStageLabel(`Embedding chunks ${completed}/${total}...`);
+
+      const batchStart = Date.now();
+      const batchRes = await axios.post(`${API}/ingest/embed-batch`, {
+        session_id: sid,
+        batch_size: 80,
+      });
+
+      const batchData = batchRes.data;
+      resumeContextRef.current.completedChunks = batchData.completed_chunks;
+      resumeContextRef.current.totalChunks = batchData.total_chunks;
+
+      const duration = (Date.now() - batchStart) / 1000;
+      batchTimes.push(duration);
+      const avgBatchSec = batchTimes.reduce((a, b) => a + b, 0) / batchTimes.length;
+      const remainingBatches = Math.ceil(batchData.pending_chunks / 80);
+      const estRemainingSec = Math.round(remainingBatches * avgBatchSec);
+
+      if (batchData.pending_chunks > 0) {
+        if (estRemainingSec < 5) {
+          setTimeRemaining("~5s remaining");
+        } else if (estRemainingSec < 60) {
+          setTimeRemaining(`~${estRemainingSec}s remaining`);
+        } else {
+          const mins = Math.floor(estRemainingSec / 60);
+          const secs = estRemainingSec % 60;
+          setTimeRemaining(`~${mins}m ${secs}s remaining`);
+        }
+      } else {
+        setTimeRemaining(null);
+      }
+
+      const updatedProgress = batchData.total_chunks > 0
+        ? Math.round(40 + (batchData.completed_chunks / batchData.total_chunks) * 55)
+        : 95;
+      setProgressPercent(Math.min(95, updatedProgress));
+      setStageLabel(`Embedding chunks ${batchData.completed_chunks}/${batchData.total_chunks}...`);
+
+      if (batchData.pending_chunks === 0 || batchData.is_done) {
+        break;
+      }
+    }
+  }
+
+  async function executeFinalize() {
+    resumeContextRef.current.stage = 'done';
+    setProgressPercent(98);
+    setStageLabel("Finalizing...");
+    setTimeRemaining(null);
+
+    const sid = resumeContextRef.current.sessionId;
+    const finalFilename = resumeContextRef.current.filename;
+    const totalChunks = resumeContextRef.current.totalChunks;
+
+    try {
+      const statsRes = await axios.get(`${API}/stats/${sid}`);
+      setStats(statsRes.data);
+    } catch (e) {
+      console.warn("Could not load stats after ingestion:", e);
+    }
+
+    setProgressPercent(100);
+    setStageLabel("Done");
+    setIsSuccess(true);
+    setUploading(false);
+    setUploadStatus(`✅ ${finalFilename} ingested — ${totalChunks} chunks`);
+
+    // Smooth transition to document viewer and chat dashboard
+    setTimeout(() => {
+      setSessionId(sid);
+      setFilename(finalFilename);
+      const nextUrl = `${window.location.pathname}?session_id=${sid}`;
+      window.history.pushState(null, "", nextUrl);
+    }, 1000);
+  }
+
+  async function startPipeline(file: File) {
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      setIngestError("Only PDF files are supported");
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      setIngestError("PDF too large. Max 200 pages / 25 MB.");
+      return;
+    }
+
+    setUploading(true);
+    setIngestError(null);
+    setIsSuccess(false);
+    setProgressPercent(0);
+    setStageLabel("Uploading PDF...");
+    setTimeRemaining(null);
+    isCancelledRef.current = false;
+
+    resumeContextRef.current = {
+      file,
+      sessionId: "",
+      filename: file.name,
+      storagePath: "",
+      storageType: "",
+      totalChunks: 0,
+      completedChunks: 0,
+      stage: 'upload'
+    };
+
+    try {
+      // Stage 1: Upload (0-30%)
+      await executeUpload(file);
+      if (isCancelledRef.current) return;
+
+      // Stage 2: Parse and chunk (30-40%)
+      const parseData = await executeParseAndChunk();
+      if (isCancelledRef.current) return;
+
+      // If already fully embedded (cached)
+      if (parseData.is_done || parseData.pending_chunks === 0) {
+        await executeFinalize();
+        return;
+      }
+
+      // Stage 3: Resumable Embedding Loop (40-95%)
+      await executeEmbeddingLoop();
+      if (isCancelledRef.current) return;
+
+      // Stage 4: Finalize & Done (95-100%)
+      await executeFinalize();
+    } catch (err: any) {
+      if (isCancelledRef.current) return;
+      console.error("[Ingestion Error]", err);
+      setUploading(false);
+      setIngestError(formatErrorMessage(err));
+    }
+  }
+
+  async function handleRetry() {
+    setIngestError(null);
+    setUploading(true);
+    isCancelledRef.current = false;
+    const ctx = resumeContextRef.current;
+
+    try {
+      if (ctx.stage === 'embed' && ctx.sessionId) {
+        await executeEmbeddingLoop();
+        if (isCancelledRef.current) return;
+        await executeFinalize();
+      } else if (ctx.stage === 'parse' && ctx.sessionId && ctx.storagePath) {
+        const parseData = await executeParseAndChunk();
+        if (isCancelledRef.current) return;
+        if (parseData.is_done || parseData.pending_chunks === 0) {
+          await executeFinalize();
+        } else {
+          await executeEmbeddingLoop();
+          if (isCancelledRef.current) return;
+          await executeFinalize();
+        }
+      } else if (ctx.file) {
+        await startPipeline(ctx.file);
+      }
+    } catch (err: any) {
+      if (isCancelledRef.current) return;
+      console.error("[Retry Ingestion Error]", err);
+      setUploading(false);
+      setIngestError(formatErrorMessage(err));
+    }
+  }
+
+  function handleCancel() {
+    isCancelledRef.current = true;
+    if (activeXhrRef.current) {
+      try {
+        activeXhrRef.current.abort();
+      } catch {}
+      activeXhrRef.current = null;
+    }
+    setUploading(false);
+    setStageLabel("Upload cancelled");
+    setTimeRemaining(null);
+    setIngestError(null);
+  }
+
   async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setUploading(true);
-    setUploadStatus("Uploading and parsing document...");
-    const formData = new FormData();
-    formData.append("file", file);
-
-    try {
-      const response = await fetch(`${API}/ingest?stream=true`, {
-        method: "POST",
-        body: formData,
-      });
-
-      if (!response.ok) {
-        if (response.status === 429) {
-          throw new Error("Embedding limit reached, try again later.");
-        }
-        let errorDetail = "Upload failed";
-        try {
-          const errorData = await response.json();
-          errorDetail = errorData.detail || errorData.message || "Upload failed";
-        } catch {
-          try {
-            errorDetail = await response.text();
-          } catch {}
-        }
-        throw new Error(errorDetail || "Upload failed");
-      }
-
-      const contentType = response.headers.get("content-type") || "";
-      let completedData: any = null;
-
-      if (contentType.includes("application/json")) {
-        const data = await response.json();
-        if (data.session_id || data.type === "done") {
-          completedData = data;
-        } else if (data.type === "error" || data.detail) {
-          throw new Error(data.message || data.detail || "Upload failed");
-        }
-      } else {
-        const reader = response.body?.getReader();
-        if (!reader) {
-          throw new Error("Failed to read server response stream");
-        }
-
-        const decoder = new TextDecoder();
-        let buffer = "";
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() || "";
-
-          for (const line of lines) {
-            if (!line.trim()) continue;
-            try {
-              const data = JSON.parse(line);
-              if (data.type === "progress") {
-                setUploadStatus(data.message);
-              } else if (data.type === "done" || data.session_id) {
-                completedData = data;
-              } else if (data.type === "error") {
-                throw new Error(data.message);
-              } else if (data.detail) {
-                throw new Error(data.detail);
-              }
-            } catch (jsonErr: any) {
-              if (jsonErr.message && !jsonErr.message.includes("JSON")) {
-                throw jsonErr;
-              }
-            }
-          }
-        }
-
-        if (buffer.trim()) {
-          try {
-            const data = JSON.parse(buffer);
-            if (data.type === "done" || data.session_id) {
-              completedData = data;
-            } else if (data.type === "error") {
-              throw new Error(data.message);
-            } else if (data.detail) {
-              throw new Error(data.detail);
-            }
-          } catch (jsonErr: any) {
-            if (jsonErr.message && !jsonErr.message.includes("JSON")) {
-              throw jsonErr;
-            }
-          }
-        }
-      }
-
-      if (!completedData) {
-        throw new Error("Upload ended unexpectedly without completion.");
-      }
-
-      const newSessionId = completedData.session_id;
-      setSessionId(newSessionId);
-      setFilename(completedData.filename);
-
-      // Update URL with session_id parameter
-      const nextUrl = `${window.location.pathname}?session_id=${newSessionId}`;
-      window.history.pushState(null, "", nextUrl);
-
-      setUploadStatus(`✅ ${completedData.filename} ingested — ${completedData.chunks} chunks`);
-      const statsRes = await axios.get(`${API}/stats/${newSessionId}`);
-      setStats(statsRes.data);
-    } catch (err: any) {
-      console.error(err);
-      const rawMessage = err?.message || "";
-      const isEmbeddingLimit =
-        rawMessage.includes("Embedding limit reached") ||
-        rawMessage.includes("limit reached") ||
-        rawMessage.includes("429") ||
-        rawMessage.includes("402") ||
-        rawMessage.includes("credit") ||
-        rawMessage.includes("quota") ||
-        rawMessage.includes("resource") ||
-        rawMessage.includes("payment");
-
-      if (isEmbeddingLimit) {
-        setUploadStatus("Embedding limit reached, try again later.");
-      } else if (rawMessage.includes("too large") || rawMessage.includes("limit")) {
-        setUploadStatus(`❌ ${rawMessage}`);
-      } else {
-        setUploadStatus(
-          rawMessage.startsWith("❌")
-            ? rawMessage
-            : `❌ ${rawMessage || "Upload failed"}`
-        );
-      }
-    } finally {
-      setUploading(false);
+    if (fileRef.current) {
+      fileRef.current.value = "";
     }
+    await startPipeline(file);
   }
 
   async function handleAsk() {
@@ -458,7 +659,7 @@ export default function Home() {
           <div className="flex-1 min-h-0 w-full relative">
             {filename ? (
               <iframe
-                src={`${API}/document/${filename}`}
+                src={`${API}/document/${encodeURIComponent(filename)}?session_id=${encodeURIComponent(sessionId)}`}
                 className="w-full h-full border-none block overflow-hidden"
                 title="Uploaded PDF Document"
               />
@@ -717,40 +918,153 @@ export default function Home() {
         </p>
 
         {/* Upload Dropzone */}
-        <div className="w-full max-w-xl bg-slate-900/40 backdrop-blur border border-slate-800/80 rounded-2xl p-8 mt-10 shadow-2xl shadow-black/45">
+        <div className="w-full max-w-xl bg-slate-900/40 backdrop-blur border border-slate-800/80 rounded-2xl p-6 sm:p-8 mt-10 shadow-2xl shadow-black/45">
           <h2 className="text-md font-bold text-white mb-4 font-sans">Upload PDF Document</h2>
+
           <div
-            className="border-2 border-dashed border-slate-800 hover:border-blue-500/50 rounded-xl p-8 text-center cursor-pointer bg-slate-950/20 hover:bg-slate-900/20 transition-all duration-300 group"
-            onClick={() => fileRef.current?.click()}
+            className={`border-2 border-dashed rounded-xl p-6 sm:p-8 text-center transition-all duration-300 ${
+              uploading
+                ? "border-slate-800/50 bg-slate-950/40 cursor-not-allowed opacity-60"
+                : "border-slate-800 hover:border-blue-500/50 bg-slate-950/20 hover:bg-slate-900/20 cursor-pointer group"
+            }`}
+            onClick={() => {
+              if (!uploading) fileRef.current?.click();
+            }}
           >
-            <div className="text-3xl mb-3 group-hover:scale-110 transition-transform duration-200">📂</div>
-            <p className="text-sm font-semibold text-slate-300">Click to select PDF file</p>
-            <p className="text-xs text-slate-500 mt-1 font-sans">Max size 20MB. Document chunks will be parsed instantly.</p>
+            <div className={`text-3xl mb-3 ${!uploading ? "group-hover:scale-110" : ""} transition-transform duration-200`}>
+              📂
+            </div>
+            <p className="text-sm font-semibold text-slate-300">
+              {uploading ? "Ingestion in progress..." : "Click to select PDF file"}
+            </p>
+            <p className="text-xs text-slate-500 mt-1 font-sans">
+              Max 200 pages / 25 MB. Document chunks will be parsed instantly.
+            </p>
             <input
               ref={fileRef}
               type="file"
               accept=".pdf"
+              disabled={uploading}
               className="hidden"
               onChange={handleUpload}
             />
           </div>
-          {uploadStatus && (
-            <p
-              className={`mt-4 text-xs font-semibold py-2 px-3 rounded-lg ${
-                uploadStatus.includes("limit reached") ||
-                uploadStatus.includes("limit") ||
-                uploadStatus.startsWith("❌")
-                  ? "text-rose-400 bg-rose-500/10 border border-rose-500/20"
-                  : "text-emerald-400 bg-emerald-500/5 border border-emerald-500/10 animate-pulse"
-              }`}
-            >
-              {uploadStatus}
-            </p>
-          )}
-          {uploading && (
-            <div className="mt-4 flex items-center justify-center gap-2 text-xs text-amber-400 bg-amber-500/5 border border-amber-500/10 py-2 px-3 rounded-lg">
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
-              <span>Processing and indexing vector embeddings...</span>
+
+          {/* Progress Bar & Ingestion Status Section */}
+          {(uploading || ingestError || stageLabel) && (
+            <div className="mt-6 space-y-3 bg-slate-950/50 border border-slate-800/70 rounded-xl p-4">
+              {/* Status Header: Label on Left, ETA & Percentage on Right */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
+                <div className="flex items-center gap-2 font-medium">
+                  {uploading && !ingestError && (
+                    <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
+                  )}
+                  {ingestError && <span className="text-rose-400 text-sm">⚠️</span>}
+                  {isSuccess && <span className="text-emerald-400 text-sm">✅</span>}
+                  <span
+                    className={
+                      ingestError
+                        ? "text-rose-300 font-semibold"
+                        : isSuccess
+                        ? "text-emerald-300 font-semibold"
+                        : "text-slate-200"
+                    }
+                  >
+                    {stageLabel || "Processing..."}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-slate-400 font-mono text-[11px] self-end sm:self-auto">
+                  {timeRemaining && !ingestError && !isSuccess && (
+                    <span className="text-amber-400/90 font-sans">{timeRemaining}</span>
+                  )}
+                  <span className="font-bold text-slate-200">{progressPercent}%</span>
+                </div>
+              </div>
+
+              {/* Progress Bar Container */}
+              <div
+                role="progressbar"
+                aria-valuenow={progressPercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Document ingestion progress"
+                className="w-full bg-slate-800/80 rounded-full h-2.5 overflow-hidden border border-slate-700/60 p-0.5"
+              >
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    ingestError
+                      ? "bg-rose-500 shadow-md shadow-rose-500/50"
+                      : isSuccess
+                      ? "bg-emerald-500 shadow-md shadow-emerald-500/50"
+                      : "bg-gradient-to-r from-blue-500 via-indigo-500 to-cyan-400 shadow-md shadow-blue-500/30"
+                  }`}
+                  style={{ width: `${Math.min(100, Math.max(0, progressPercent))}%` }}
+                />
+              </div>
+
+              {/* Error Message & Retry / Action Buttons */}
+              {ingestError && (
+                <div className="pt-2 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-t border-rose-500/20">
+                  <p className="text-xs text-rose-400 font-medium leading-relaxed">
+                    {ingestError}
+                  </p>
+                  <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+                    <button
+                      type="button"
+                      onClick={handleRetry}
+                      className="flex-1 sm:flex-none text-xs bg-rose-600 hover:bg-rose-500 text-white font-semibold px-3 py-1.5 rounded-lg transition-all shadow-md shadow-rose-600/30 cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIngestError(null);
+                        setProgressPercent(0);
+                        setStageLabel("");
+                        setTimeRemaining(null);
+                      }}
+                      className="text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg transition-all cursor-pointer"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Cancel Button during active ingestion */}
+              {uploading && !ingestError && (
+                <div className="pt-2 flex justify-end border-t border-slate-800/50">
+                  <button
+                    type="button"
+                    onClick={handleCancel}
+                    className="text-xs text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 border border-slate-700/60 hover:border-rose-500/30 px-3 py-1 rounded-lg transition-all cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              {/* Success Done State */}
+              {isSuccess && (
+                <div className="pt-1 flex items-center justify-between">
+                  <span className="text-[11px] text-emerald-400 font-sans">
+                    Document processed successfully. Launching workspace...
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (resumeContextRef.current.sessionId) {
+                        setSessionId(resumeContextRef.current.sessionId);
+                        setFilename(resumeContextRef.current.filename);
+                      }
+                    }}
+                    className="text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-semibold px-3 py-1 rounded-lg transition-all cursor-pointer"
+                  >
+                    Open Now ➔
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

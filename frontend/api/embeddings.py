@@ -13,8 +13,8 @@ DEFAULT_PROVIDER = "huggingface"
 HUGGINGFACE_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 GEMINI_MODEL = "models/gemini-embedding-001"
 
-EMBEDDING_LIMIT_MESSAGE = "Embedding limit reached, try again later."
-GEMINI_LIMIT_MESSAGE = "Gemini limit reached. Please try again in a minute."
+EMBEDDING_LIMIT_MESSAGE = "Embedding limit reached. Try again in a minute."
+GEMINI_LIMIT_MESSAGE = "Embedding limit reached. Try again in a minute."
 
 
 def get_embedding_limit_message(provider: Optional[str] = None) -> str:

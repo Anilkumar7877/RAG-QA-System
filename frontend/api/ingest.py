@@ -3,8 +3,10 @@ import time
 import json
 import sqlite3
 import hashlib
-from typing import Callable, Optional, List, Dict
+from typing import Callable, Optional, List, Dict, Any
+
 from dotenv import load_dotenv
+import fitz  # PyMuPDF
 from langchain_community.document_loaders import PyMuPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_chroma import Chroma
@@ -20,6 +22,13 @@ from embeddings import (
     EMBEDDING_LIMIT_MESSAGE,
     GEMINI_LIMIT_MESSAGE,
 )
+from storage import download_storage_file, MAX_FILE_SIZE_BYTES
+from chunk_store import (
+    save_chunks_for_session,
+    get_pending_chunks,
+    mark_chunks_done,
+    get_session_chunk_progress
+)
 
 load_dotenv()
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
@@ -28,20 +37,13 @@ load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", "backend", ".env
 
 IS_VERCEL = os.getenv("VERCEL") is not None
 CHROMA_PATH = "/tmp/chroma_db" if IS_VERCEL else os.getenv("CHROMA_PATH", "./chroma_db")
+UPLOAD_DIR = "/tmp/data" if IS_VERCEL else os.getenv("UPLOAD_DIR", "../data")
 
 CHUNK_SIZE = 1200
 CHUNK_OVERLAP = 150
-MAX_CHUNK_COUNT = 300
-RATE_LIMIT_WINDOW_SECONDS = 60.0
-
-# Backward compatibility aliases
-GeminiRateLimitException = EmbeddingLimitException
-is_rate_limit_error = is_embedding_limit_error
-GEMINI_LIMIT_MESSAGE = EMBEDDING_LIMIT_MESSAGE
-
-# Global embedding helper
-def get_active_embeddings(provider: Optional[str] = None):
-    return get_embeddings_model(provider)
+MIN_CHUNK_CHAR_LEN = 100
+MAX_PAGES_LIMIT = 200
+MAX_CHUNK_COUNT = 1500
 
 embeddings_model = get_embeddings_model()
 
@@ -79,9 +81,9 @@ def init_embedding_cache():
 
 
 def get_cached_chunk_embeddings(chunk_hashes: List[str], model_name: Optional[str] = None) -> Dict[str, List[float]]:
-    """Retrieve already embedded vectors matching the requested model and dimensions."""
+    """Retrieve already embedded vectors matching the requested model."""
     cache_path = get_cache_db_path()
-    if not os.path.exists(cache_path):
+    if not os.path.exists(cache_path) or not chunk_hashes:
         return {}
 
     active_model = model_name or get_embedding_model_name()
@@ -126,163 +128,229 @@ def save_chunk_embeddings_to_cache(hash_to_embedding: Dict[str, List[float]], mo
         print(f"Warning: error saving chunk embeddings to cache: {e}")
 
 
-def ingest_pdf(
-    pdf_path: str,
+def _add_chunks_to_chroma(
     session_id: str,
-    progress_callback: Optional[Callable[[str], None]] = None
-) -> int:
-    """Ingest a PDF document into a Chroma vector store collection.
+    chunks: List[Dict[str, Any]],
+    vectors_by_hash: Dict[str, List[float]],
+    embedding_function=None
+):
+    """Upsert pre-computed chunk embeddings into the session's Chroma collection."""
+    if not chunks:
+        return
 
-    - Splits into chunks with chunk_size 1200, overlap 150.
-    - Rejects document if chunks > 300 before any embedding.
-    - Hashes chunks (sha256) and skips chunks already embedded.
-    - Sends uncached chunks in batches (about 32 for Hugging Face, 80 for Gemini).
-    - On 429 or credit errors, stops immediately without retry and raises EmbeddingLimitException.
-    - Reports progress for multi-batch ingestion ("Embedding 32/64...").
-    - Preserves Chroma collection schemas and retriever logic.
+    vectorstore = Chroma(
+        persist_directory=CHROMA_PATH,
+        collection_name=session_id,
+        embedding_function=embedding_function
+    )
+    batch_limit = 100
+    for i in range(0, len(chunks), batch_limit):
+        slice_chunks = chunks[i:i + batch_limit]
+        vectorstore._collection.upsert(
+            ids=[c["chunk_id"] for c in slice_chunks],
+            embeddings=[vectors_by_hash[c["chunk_hash"]] for c in slice_chunks],
+            metadatas=[{"page": c["page"], "source": c["source"]} for c in slice_chunks],
+            documents=[c["content"] for c in slice_chunks]
+        )
+
+
+def parse_and_chunk_document(
+    session_id: str,
+    storage_path: str,
+    storage_type: str,
+    filename: str
+) -> Dict[str, Any]:
+    """Parse PDF from storage, enforce limits, chunk text, and persist to chunks store.
+
+    Limits enforced:
+    - Max 25 MB file size
+    - Max 200 pages
+    - Rejection message: 'PDF too large. Max 200 pages / 25 MB.'
+    - Skips empty pages
+    - Chunk size 1200 chars, overlap 150
+    - Skips chunks under 100 chars
+    - Hashes chunks (sha256) and marks already embedded chunks as 'done'
     """
-    print(f"Loading {pdf_path}...")
-    loader = PyMuPDFLoader(pdf_path)
-    docs = loader.load()
-    print(f"  Loaded {len(docs)} pages")
+    local_pdf_path = os.path.join(UPLOAD_DIR, f"{session_id}_{os.path.basename(filename)}")
+    download_storage_file(storage_path, storage_type, local_pdf_path)
 
-    # 1. Chunk size about 1000-1500 characters, overlap 150
+    # 1. Enforce 25 MB limit
+    if os.path.getsize(local_pdf_path) > MAX_FILE_SIZE_BYTES:
+        raise ValueError("PDF too large. Max 200 pages / 25 MB.")
+
+    print(f"[Parse & Chunk] Reading {filename} ({session_id})...")
+    doc = fitz.open(local_pdf_path)
+    page_count = len(doc)
+    print(f"  Loaded {page_count} pages")
+
+    # 1. Enforce 200 pages limit
+    if page_count > MAX_PAGES_LIMIT:
+        doc.close()
+        raise ValueError("PDF too large. Max 200 pages / 25 MB.")
+
+    # 2. Extract non-empty pages
+    valid_pages: List[Dict[str, Any]] = []
+    for page_idx in range(page_count):
+        page = doc[page_idx]
+        text = page.get_text() or ""
+        if text.strip():
+            valid_pages.append({
+                "page": page_idx + 1,
+                "text": text
+            })
+    doc.close()
+
+    if not valid_pages:
+        raise ValueError(
+            f"No text extracted from {filename}. "
+            "PDF may be scanned or image-based."
+        )
+
+    # 3. Chunk text (1000-1500 characters, overlap 150)
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=CHUNK_SIZE,
         chunk_overlap=CHUNK_OVERLAP
     )
-    chunks = splitter.split_documents(docs)
-    print(f"  Split into {len(chunks)} chunks")
 
-    if len(chunks) == 0:
-        raise ValueError(
-            f"No text extracted from {pdf_path}. "
-            "PDF may be scanned or image-based."
-        )
-
-    # 4. Reject PDF if it exceeds 300 chunks before embedding
-    if len(chunks) > MAX_CHUNK_COUNT:
-        raise ValueError(
-            f"Document is too large: {len(chunks)} chunks exceeds the {MAX_CHUNK_COUNT} chunks limit. "
-            "Please upload a smaller document."
-        )
-
-    # Ensure embedding cache table exists
     init_embedding_cache()
+    active_model = get_embedding_model_name()
 
+    chunks_data: List[Dict[str, Any]] = []
+    chunk_counter = 0
+
+    for page_item in valid_pages:
+        split_texts = splitter.split_text(page_item["text"])
+        for chunk_text in split_texts:
+            cleaned_text = chunk_text.strip()
+            # Skip chunks under 100 characters
+            if len(cleaned_text) < MIN_CHUNK_CHAR_LEN:
+                continue
+
+            chunk_hash = compute_chunk_hash(cleaned_text)
+            chunks_data.append({
+                "chunk_index": chunk_counter,
+                "chunk_id": f"{session_id}_chunk_{chunk_counter}",
+                "chunk_hash": chunk_hash,
+                "page": page_item["page"],
+                "source": filename,
+                "content": cleaned_text,
+                "status": "pending"
+            })
+            chunk_counter += 1
+
+    if not chunks_data:
+        raise ValueError("No substantive text chunks extracted from document.")
+
+    # Check cache for any already-embedded chunks (sha256)
+    all_hashes = [c["chunk_hash"] for c in chunks_data]
+    cached_vectors = get_cached_chunk_embeddings(all_hashes, active_model)
+
+    # Add cached vectors into this session's Chroma collection before marking 'done'
+    cached_chunks = [c for c in chunks_data if c["chunk_hash"] in cached_vectors]
+    if cached_chunks:
+        _add_chunks_to_chroma(session_id, cached_chunks, cached_vectors)
+        for c in cached_chunks:
+            c["status"] = "done"
+
+    # Persist chunks to database (resumable)
+    save_chunks_for_session(session_id, chunks_data)
+
+    progress = get_session_chunk_progress(session_id)
+    print(
+        f"[Parse & Chunk Complete] Session: {session_id} | "
+        f"Total chunks: {progress['total']} | "
+        f"Pending: {progress['pending']} | "
+        f"Already done: {progress['completed']}"
+    )
+
+    return {
+        "session_id": session_id,
+        "filename": filename,
+        "total_chunks": progress["total"],
+        "completed_chunks": progress["completed"],
+        "pending_chunks": progress["pending"],
+        "is_done": progress["is_done"]
+    }
+
+
+def embed_chunk_batch(session_id: str, batch_size: int = 80) -> Dict[str, Any]:
+    """Embed up to `batch_size` pending chunks for the session, update status, and return progress."""
+    init_embedding_cache()
     provider = get_embedding_provider()
     active_model = get_embedding_model_name(provider)
-    batch_size = get_embedding_batch_size(provider)
-    active_embeddings = get_active_embeddings(provider)
+    active_embeddings = get_embeddings_model(provider)
 
-    # 3. Hash each chunk (sha256)
-    chunk_hashes = [compute_chunk_hash(chunk.page_content) for chunk in chunks]
+    pending_chunks = get_pending_chunks(session_id, limit=batch_size)
+    if not pending_chunks:
+        progress = get_session_chunk_progress(session_id)
+        progress["is_done"] = True
+        progress["message"] = "Done"
+        return progress
 
-    # Query cache for already embedded chunks
-    cached_embeddings = get_cached_chunk_embeddings(chunk_hashes, active_model)
+    batch_hashes = [c["chunk_hash"] for c in pending_chunks]
+    cached_vectors = get_cached_chunk_embeddings(batch_hashes, active_model)
 
-    # Identify uncached unique chunks to embed
-    unique_uncached_texts: Dict[str, str] = {}
-    for i, chash in enumerate(chunk_hashes):
-        if chash not in cached_embeddings and chash not in unique_uncached_texts:
-            unique_uncached_texts[chash] = chunks[i].page_content
+    # Find uncached chunks to send to the embedding API
+    uncached_indices: List[int] = []
+    uncached_texts: List[str] = []
+    for idx, c in enumerate(pending_chunks):
+        if c["chunk_hash"] not in cached_vectors:
+            uncached_indices.append(idx)
+            uncached_texts.append(c["content"])
 
-    unique_uncached_hashes = list(unique_uncached_texts.keys())
-    uncached_texts_list = [unique_uncached_texts[h] for h in unique_uncached_hashes]
-    total_to_embed = len(uncached_texts_list)
+    # Call embedding model for uncached chunks
+    if uncached_texts:
+        try:
+            new_vectors = active_embeddings.embed_documents(uncached_texts)
+        except Exception as e:
+            if is_embedding_limit_error(e):
+                print(f"[Embedding Error] Rate limit / quota reached: {e}")
+                raise EmbeddingLimitException(EMBEDDING_LIMIT_MESSAGE) from None
+            print(f"[Embedding Error] Failed to generate embeddings: {e}")
+            raise
 
-    print(
-        f"  Provider: {provider} ({active_model}) | "
-        f"Total chunks: {len(chunks)} | "
-        f"Already cached: {len(cached_embeddings)} | "
-        f"Need embedding: {total_to_embed}"
+        new_cached: Dict[str, List[float]] = {}
+        for uncached_idx, vector in zip(uncached_indices, new_vectors):
+            chunk_hash = pending_chunks[uncached_idx]["chunk_hash"]
+            new_cached[chunk_hash] = vector
+            cached_vectors[chunk_hash] = vector
+
+        save_chunk_embeddings_to_cache(new_cached, active_model)
+
+    # Assemble all vectors and add to Chroma collection
+    _add_chunks_to_chroma(session_id, pending_chunks, cached_vectors, active_embeddings)
+
+    # Mark this batch's chunks as 'done'
+    processed_indices = [c["chunk_index"] for c in pending_chunks]
+    mark_chunks_done(session_id, processed_indices)
+
+    progress = get_session_chunk_progress(session_id)
+    progress["message"] = (
+        f"Embedding {progress['completed']}/{progress['total']} chunks..."
+        if not progress["is_done"] else "Done"
     )
 
-    # 2. Embed uncached chunks in batches (about 32 for Hugging Face, 80 for Gemini)
-    if total_to_embed > 0:
-        batches = [
-            uncached_texts_list[i:i + batch_size]
-            for i in range(0, total_to_embed, batch_size)
-        ]
-        batch_hashes = [
-            unique_uncached_hashes[i:i + batch_size]
-            for i in range(0, total_to_embed, batch_size)
-        ]
-        num_batches = len(batches)
-        embedded_count = 0
-        last_batch_start_time: Optional[float] = None
+    print(f"[Batch Embed] {session_id} -> {progress['message']}")
+    return progress
 
-        for batch_index, (current_batch_texts, current_batch_hashes) in enumerate(zip(batches, batch_hashes)):
-            # If Gemini and multi-batch, wait for next minute window
-            if provider == "gemini" and batch_index > 0 and last_batch_start_time is not None:
-                elapsed = time.time() - last_batch_start_time
-                wait_seconds = max(0.0, RATE_LIMIT_WINDOW_SECONDS - elapsed) + 1.0
-                print(
-                    f"  Batch {batch_index + 1}/{num_batches}: waiting {wait_seconds:.1f}s "
-                    "for next minute window..."
-                )
-                if progress_callback:
-                    progress_callback(
-                        f"Embedding {embedded_count}/{total_to_embed}... Waiting for next minute window"
-                    )
 
-                if wait_seconds > 0:
-                    time.sleep(wait_seconds)
-
-            last_batch_start_time = time.time()
-
-            # 4. On 429 or credit errors, don't retry; show "Embedding limit reached, try again later."
-            try:
-                batch_embeddings = active_embeddings.embed_documents(current_batch_texts)
-            except Exception as e:
-                if is_embedding_limit_error(e):
-                    limit_msg = get_embedding_limit_message(provider)
-                    print(f"  Embedding limit or credit error encountered: {e}")
-                    raise EmbeddingLimitException(limit_msg) from None
-                raise
-
-            # Cache newly computed embeddings
-            newly_cached = {
-                chash: emb
-                for chash, emb in zip(current_batch_hashes, batch_embeddings)
-            }
-            save_chunk_embeddings_to_cache(newly_cached, active_model)
-            cached_embeddings.update(newly_cached)
-
-            embedded_count += len(current_batch_texts)
-
-            # 6. Show progress for multi-batch ingestion ("Embedding 32/64...")
-            if num_batches > 1 and progress_callback:
-                progress_callback(f"Embedding {embedded_count}/{total_to_embed}...")
-            print(f"  Embedded {embedded_count}/{total_to_embed} chunks")
-    else:
-        print(f"  All chunks already embedded for model {active_model}. Skipping API calls.")
-
-    # Assemble all embeddings in exact chunk order
-    all_embeddings = [cached_embeddings[chash] for chash in chunk_hashes]
-    chunk_ids = [f"{session_id}_chunk_{i}" for i in range(len(chunks))]
-    chunk_texts = [chunk.page_content for chunk in chunks]
-    chunk_metadatas = [
-        {k: v for k, v in chunk.metadata.items() if v is not None}
-        for chunk in chunks
-    ]
-
-    # 7. Don't change retriever or vector store logic: store in Chroma collection
-    vectorstore = Chroma(
-        persist_directory=CHROMA_PATH,
-        collection_name=session_id,
-        embedding_function=active_embeddings
+def ingest_pdf(pdf_path: str, session_id: str, progress_callback: Optional[Callable[[str], None]] = None) -> int:
+    """Legacy backward-compatible wrapper that parses and embeds all batches."""
+    filename = os.path.basename(pdf_path)
+    res = parse_and_chunk_document(
+        session_id=session_id,
+        storage_path=pdf_path,
+        storage_type="local",
+        filename=filename
     )
 
-    # Add all documents and embeddings to Chroma
-    store_batch_size = 100
-    for i in range(0, len(chunks), store_batch_size):
-        vectorstore._collection.add(
-            ids=chunk_ids[i:i + store_batch_size],
-            embeddings=all_embeddings[i:i + store_batch_size],
-            metadatas=chunk_metadatas[i:i + store_batch_size],
-            documents=chunk_texts[i:i + store_batch_size]
-        )
+    while not res.get("is_done", False):
+        if progress_callback:
+            progress_callback(
+                f"Embedding {res.get('completed_chunks', 0)}/{res.get('total_chunks', 0)}..."
+            )
+        batch_res = embed_chunk_batch(session_id, batch_size=80)
+        if batch_res.get("is_done", False):
+            break
 
-    print(f"  Stored in collection: {session_id}")
-    return len(chunks)
+    return res.get("total_chunks", 0)
