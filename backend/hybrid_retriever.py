@@ -1,4 +1,4 @@
-from langchain_huggingface import HuggingFaceEmbeddings
+from embeddings import get_embeddings_model
 from langchain_chroma import Chroma
 from langchain_community.retrievers import BM25Retriever
 try:
@@ -9,7 +9,7 @@ except ImportError:
 CHROMA_PATH = "./chroma_db"
 
 # Cache embedding model globally to avoid loading it on every query
-embeddings_model = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+embeddings_model = get_embeddings_model()
 
 def get_hybrid_retriever(session_id: str, docs=None, k: int = 3):
     # Semantic retriever

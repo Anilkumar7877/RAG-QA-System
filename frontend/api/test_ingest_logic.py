@@ -106,8 +106,8 @@ class TestIngestLogic(unittest.TestCase):
 
     @patch("ingest.PyMuPDFLoader")
     @patch("ingest.get_active_embeddings")
-    def test_no_retries_on_429_huggingface(self, mock_get_embed, mock_loader_cls):
-        """Test 429 error raises EmbeddingLimitException immediately without retry."""
+    def test_no_retries_on_429_gemini(self, mock_get_embed, mock_loader_cls):
+        """Test 429 error on Gemini raises EmbeddingLimitException immediately without retry."""
         mock_loader = MagicMock()
         mock_loader.load.return_value = [
             Document(page_content="Some content to embed.", metadata={"page": 0, "source": "test.pdf"})
@@ -118,11 +118,12 @@ class TestIngestLogic(unittest.TestCase):
         mock_embed.embed_documents.side_effect = Exception("429 Resource has been exhausted (e.g. check quota).")
         mock_get_embed.return_value = mock_embed
 
-        with self.assertRaises(EmbeddingLimitException) as ctx:
-            ingest.ingest_pdf("test.pdf", "test_session_429_hf")
+        with patch.dict(os.environ, {"EMBEDDING_PROVIDER": "gemini"}):
+            with self.assertRaises(EmbeddingLimitException) as ctx:
+                ingest.ingest_pdf("test.pdf", "test_session_429_gemini")
 
-        self.assertEqual(mock_embed.embed_documents.call_count, 1)
-        self.assertEqual(str(ctx.exception), "Embedding limit reached. Try again in a minute.")
+            self.assertEqual(mock_embed.embed_documents.call_count, 1)
+            self.assertEqual(str(ctx.exception), "Embedding limit reached. Try again in a minute.")
 
     @patch("ingest.PyMuPDFLoader")
     @patch("ingest.get_active_embeddings")

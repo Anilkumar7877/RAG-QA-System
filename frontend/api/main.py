@@ -309,7 +309,12 @@ async def stats(session_id: str):
         print("Error fetching stats:", e)
         chunk_count = 0
 
-    embedding_desc = "Hugging Face (sentence-transformers/all-MiniLM-L6-v2)"
+    provider = get_embedding_provider()
+    embedding_desc = (
+        "Google Gemini (gemini-embedding-001)"
+        if provider == "gemini"
+        else "Hugging Face (sentence-transformers/all-MiniLM-L6-v2)"
+    )
 
     return {
         "session_id": session_id,

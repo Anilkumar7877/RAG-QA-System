@@ -6,8 +6,9 @@ from langchain_core.embeddings import Embeddings
 
 load_dotenv()
 
-DEFAULT_PROVIDER = "huggingface"
+DEFAULT_PROVIDER = "gemini"
 HUGGINGFACE_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+GEMINI_MODEL = "models/gemini-embedding-001"
 
 EMBEDDING_LIMIT_MESSAGE = "Embedding limit reached. Try again in a minute."
 
@@ -43,8 +44,11 @@ def is_embedding_limit_error(error: Exception) -> bool:
 
 
 def get_embedding_provider() -> str:
-    """Return configured embedding provider ('huggingface')."""
-    return DEFAULT_PROVIDER
+    """Return configured embedding provider: 'gemini' or 'huggingface'."""
+    provider = os.getenv("EMBEDDING_PROVIDER", DEFAULT_PROVIDER).strip().lower()
+    if provider in ("huggingface", "hf"):
+        return "huggingface"
+    return "gemini"
 
 
 def get_embedding_batch_size(provider: Optional[str] = None) -> int:
@@ -53,8 +57,11 @@ def get_embedding_batch_size(provider: Optional[str] = None) -> int:
 
 
 def get_embedding_model_name(provider: Optional[str] = None) -> str:
-    """Return the model identifier for Hugging Face embeddings."""
-    return HUGGINGFACE_MODEL
+    """Return the model identifier for the active provider."""
+    selected_provider = (provider or get_embedding_provider()).strip().lower()
+    if selected_provider == "huggingface":
+        return HUGGINGFACE_MODEL
+    return GEMINI_MODEL
 
 
 class HuggingFaceInferenceClientEmbeddings(Embeddings):
@@ -81,7 +88,17 @@ class HuggingFaceInferenceClientEmbeddings(Embeddings):
 
 
 def get_embeddings_model(provider: Optional[str] = None) -> Embeddings:
-    """Instantiate and return the Hugging Face embedding model."""
+    """Instantiate and return the configured embedding model."""
+    selected_provider = (provider or get_embedding_provider()).strip().lower()
+
+    if selected_provider == "gemini":
+        from langchain_google_genai import GoogleGenerativeAIEmbeddings
+        api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or "DUMMY_KEY_FOR_INIT"
+        return GoogleGenerativeAIEmbeddings(
+            model=GEMINI_MODEL,
+            google_api_key=api_key
+        )
+
     # Hugging Face: prefer local HuggingFaceEmbeddings if available outside Vercel
     if os.getenv("VERCEL") is None:
         try:

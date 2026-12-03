@@ -10,7 +10,7 @@ from langchain_core.prompts import PromptTemplate
 from langchain_core.runnables import RunnableLambda
 from langchain_google_genai import ChatGoogleGenerativeAI
 import langchain_google_genai.chat_models as cm
-from langchain_huggingface import HuggingFaceEmbeddings
+from embeddings import get_embeddings_model
 from reranker import RerankingRetriever
 
 load_dotenv()
@@ -54,7 +54,7 @@ if not getattr(cm, "_fallback_patched", False):
 CHROMA_PATH = "./chroma_db"
 
 # Cache embedding model globally to avoid loading it on every query
-embeddings_model = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+embeddings_model = get_embeddings_model()
 
 STRICT_SYSTEM_PROMPT = (
     "You are an expert, helpful assistant. Answer the question thoroughly and completely using ONLY the context provided below.\n"

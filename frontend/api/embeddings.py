@@ -9,7 +9,7 @@ load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", "backend", ".env"))
 
-DEFAULT_PROVIDER = "huggingface"
+DEFAULT_PROVIDER = "gemini"
 HUGGINGFACE_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 GEMINI_MODEL = "models/gemini-embedding-001"
 
@@ -51,11 +51,11 @@ def is_embedding_limit_error(error: Exception) -> bool:
 
 
 def get_embedding_provider() -> str:
-    """Return configured embedding provider: 'huggingface' or 'gemini'."""
+    """Return configured embedding provider: 'gemini' or 'huggingface'."""
     provider = os.getenv("EMBEDDING_PROVIDER", DEFAULT_PROVIDER).strip().lower()
-    if provider in ("gemini", "google"):
-        return "gemini"
-    return "huggingface"
+    if provider in ("huggingface", "hf"):
+        return "huggingface"
+    return "gemini"
 
 
 def get_embedding_batch_size(provider: Optional[str] = None) -> int:
